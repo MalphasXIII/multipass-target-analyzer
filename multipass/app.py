@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import adjust, draw, report, scoring, vision
+from . import adjust, doublons, draw, report, scoring, vision
 from .store import Store
 
 
@@ -219,6 +219,7 @@ class Window(QMainWindow):
     def __init__(self, store):
         super().__init__()
         self.store, self.sid, self.cid = store, None, None
+        self.twins = {}
         self.setWindowTitle("Multipass Target Analyzer")
         self.resize(1400, 880)
 
@@ -313,6 +314,8 @@ class Window(QMainWindow):
         rings.toggled.connect(lambda on: (setattr(self.canvas, "rings", on), self.canvas.update()))
         v.addWidget(rings)
         self.button(v, "Valider ce carton ✓", self.validate)
+        self.distinct = self.button(v, "Ce sont deux cartons différents", self.mark_distinct)
+        self.distinct.setVisible(False)
         self.button(v, "Pivoter de 90°", self.rotate)
         self.button(v, "Relancer la détection", self.redetect)
         self.button(v, "Voir la photo d'origine", self.original)
@@ -445,9 +448,11 @@ class Window(QMainWindow):
     def card_label(self, n, c):
         count = len(self.store.shots(c["id"]))
         flag = "✓" if c["valide"] else "⚠︎" if count != c["attendus"] else "•"
-        return f"{flag}  Carton {n} · {report.when(c['prise'], '%H:%M')}\n     {count}/{c['attendus']} impacts"
+        twin = " · ⧉ doublon ?" if c["id"] in self.twins else ""
+        return f"{flag}  Carton {n} · {report.when(c['prise'], '%H:%M')}\n     {count}/{c['attendus']} impacts{twin}"
 
     def reload_cards(self, select=None):
+        self.twins = doublons.find(self.store)
         self.cards.blockSignals(True)
         self.cards.clear()
         rows = self.store.cards(self.sid)
@@ -503,12 +508,17 @@ class Window(QMainWindow):
                      f"<br>Centre sur la photo : {geom['center'][0]:.0f} × {geom['center'][1]:.0f} px")
         if c["source_date"] != "photo":
             lines.append("<i>Heure reprise du fichier : vérifie-la.</i>")
+        hits = self.twins.get(self.cid, [])
+        lines[1:1] = [f"<span style='color:#dc2626'><b>{doublons.describe(self.store, h)}</b></span>" for h in hits]
+        self.distinct.setVisible(bool(hits))
         self.summary.setText("<br>".join(lines))
 
     def card_changed(self):
+        self.twins = doublons.find(self.store)
         self.update_summary()
-        row = self.cards.currentRow()
-        self.cards.item(row).setText(self.card_label(row + 1, self.store.card(self.cid)))
+        for row in range(self.cards.count()):
+            card = self.store.card(self.cards.item(row).data(Qt.UserRole))
+            self.cards.item(row).setText(self.card_label(row + 1, card))
 
     def save_card(self, field, value):
         if self.cid:
@@ -544,10 +554,17 @@ class Window(QMainWindow):
         self.store.set("carton", self.cid, "valide", 1)
         for r in self.store.shots(self.cid):
             self.store.run("UPDATE impact SET douteux=0 WHERE id=?", r["id"])
+        self.store.archive(self.cid)
         ids = [c["id"] for c in self.store.cards(self.sid)]
         i = ids.index(self.cid)
         self.reload_sessions(self.sid)
         self.reload_cards(ids[min(i + 1, len(ids) - 1)])
+
+    def mark_distinct(self):
+        for hit in self.twins.get(self.cid, []):
+            self.store.mark_distinct(self.cid, hit["autre"])
+        cid = self.cid
+        self.reload_cards(cid)
 
     def rotate(self):
         if self.cid:
@@ -598,8 +615,18 @@ class Window(QMainWindow):
             bar.setValue(i)
             QApplication.processEvents()
 
+        before = {c["id"] for s in self.store.sessions() for c in self.store.cards(s["id"])}
         sid, messages = self.store.import_photos(paths, progress, self.side.value())
         bar.close()
+        flagged = set()
+        for cid, hits in doublons.find(self.store).items():
+            for hit in hits:
+                pair = frozenset((cid, hit["autre"]))
+                if cid not in before and pair not in flagged:
+                    flagged.add(pair)
+                    card = self.store.card(cid)
+                    messages.append(f"Photo de {report.when(card['prise'], '%H:%M')} : "
+                                    f"{doublons.describe(self.store, hit)}.")
         self.reload_sessions(sid)
         self.tabs.setCurrentIndex(0)
         if messages:

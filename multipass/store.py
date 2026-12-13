@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS carton(
 CREATE TABLE IF NOT EXISTS impact(
   id INTEGER PRIMARY KEY, carton_id INTEGER NOT NULL REFERENCES carton(id) ON DELETE CASCADE,
   x REAL, y REAL, douteux INTEGER DEFAULT 0, confiance REAL);
+CREATE TABLE IF NOT EXISTS distinct_pair(a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY(a, b));
 """
 
 
@@ -43,6 +44,35 @@ def load_geom(text):
     g = json.loads(text)
     g["H"], g["poly"] = np.array(g["H"]), np.array(g["poly"])
     return g
+
+
+# formats d'archivage d'un carton validé : (plus grand côté en px, qualité JPEG)
+ARCHIVE_PHOTO, ARCHIVE_RECT = (900, 55), (720, 60)
+
+
+def shrink(path, target, side, quality):
+    """Réécrit une image en plus petit, sans jamais la faire grossir."""
+    img = cv2.imread(str(path))
+    if img is None:                                     # HEIC : passer par Pillow
+        img = load_photo(path)[0]
+    k = side / max(img.shape[:2])
+    if k < 1:
+        img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    if ok and (k < 1 or path != target or data.nbytes < path.stat().st_size):
+        tmp = target.with_suffix(".tmp")
+        tmp.write_bytes(data.tobytes())
+        tmp.replace(target)
+        if path != target:
+            path.unlink(missing_ok=True)
+
+
+def load_rect(path):
+    """Carton redressé à la taille de travail, qu'il ait été archivé ou non."""
+    img = cv2.imread(str(path))
+    if img.shape[0] != vision.N:
+        img = cv2.resize(img, (vision.N, vision.N), interpolation=cv2.INTER_CUBIC)
+    return img
 
 
 def load_photo(path):
@@ -99,6 +129,7 @@ class Store:
             progress(i, len(loaded))
             try:
                 geom, rect = vision.register(bgr)
+                geom["shape"] = list(bgr.shape[:2])
                 found = self.q("SELECT id, cote, calibre FROM session WHERE substr(debut,1,10)=?",
                                taken.strftime("%Y-%m-%d"))
                 cote, calibre = (found[0]["cote"], found[0]["calibre"]) if found else (side, 4.5)
@@ -169,6 +200,36 @@ class Store:
         assert table in ("session", "carton") and field.isidentifier()
         self.run(f"UPDATE {table} SET {field}=? WHERE id=?", value, rowid)
 
+    def photo_shape(self, card, geom):
+        """Dimensions de la photo telle qu'importée (l'archive est plus petite)."""
+        return geom.get("shape") or load_photo(self.root / card["photo"])[0].shape[:2]
+
+    def archive(self, cid):
+        """Réduit les deux images d'un carton validé. Irréversible dans la base.
+
+        Renvoie le nombre d'octets libérés."""
+        c = self.card(cid)
+        photo, image = self.root / c["photo"], self.root / c["image"]
+        if not photo.exists() or not image.exists():
+            return 0
+        before = photo.stat().st_size + image.stat().st_size
+        geom = load_geom(c["geom"])
+        geom["shape"] = list(self.photo_shape(c, geom))          # à noter avant de réduire
+        self.set("carton", cid, "geom", dump_geom(geom))
+        small = photo.with_suffix(".jpg")
+        shrink(photo, small, *ARCHIVE_PHOTO)
+        if small.exists():
+            self.set("carton", cid, "photo", str(small.relative_to(self.root)))
+            photo = small
+        shrink(image, image, *ARCHIVE_RECT)
+        return before - photo.stat().st_size - image.stat().st_size
+
+    def distinct_pairs(self):
+        return {(r["a"], r["b"]) for r in self.q("SELECT a, b FROM distinct_pair")}
+
+    def mark_distinct(self, a, b):
+        self.run("INSERT OR IGNORE INTO distinct_pair(a,b) VALUES(?,?)", min(a, b), max(a, b))
+
     def rotate_card(self, cid):
         """Quart de tour horaire : image, géométrie et impacts."""
         c = self.card(cid)
@@ -183,10 +244,9 @@ class Store:
     def redetect(self, cid):
         c = self.card(cid)
         s = self.session(c["session_id"])
-        rect = cv2.imread(str(self.root / c["image"]))
-        bgr = load_photo(self.root / c["photo"])[0]
+        rect = load_rect(self.root / c["image"])
         shots = detection.detect(rect, s["calibre"] * vision.CARD / s["cote"],
-                                 vision.valid_area(bgr.shape, load_geom(c["geom"])), c["attendus"])
+                                 vision.valid_area(self.photo_shape(c, load_geom(c["geom"])), load_geom(c["geom"])), c["attendus"])
         with self.db:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
             self._insert(cid, shots)
@@ -194,6 +254,8 @@ class Store:
 
     def delete_session(self, sid):
         files = [f for c in self.cards(sid) for f in (c["photo"], c["image"])]
+        for c in self.cards(sid):
+            self.run("DELETE FROM distinct_pair WHERE a=? OR b=?", c["id"], c["id"])
         self.run("DELETE FROM session WHERE id=?", sid)
         for f in files:
             (self.root / f).unlink(missing_ok=True)
@@ -201,6 +263,7 @@ class Store:
     def delete_card(self, cid):
         c = self.card(cid)
         self.run("DELETE FROM carton WHERE id=?", cid)
+        self.run("DELETE FROM distinct_pair WHERE a=? OR b=?", cid, cid)
         for f in (c["photo"], c["image"]):
             (self.root / f).unlink(missing_ok=True)
 

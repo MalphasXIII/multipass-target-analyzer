@@ -5,7 +5,7 @@ from datetime import datetime
 from PySide6.QtCore import QMarginsF, QPointF, QSizeF, Qt, QUrl
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 
-from . import draw, scoring, vision
+from . import doublons, draw, scoring, vision
 
 
 def when(iso, fmt="%d/%m/%Y %H:%M"):
@@ -15,6 +15,8 @@ def when(iso, fmt="%d/%m/%Y %H:%M"):
 def card_image(store, card, caliber=4.5):
     k = vision.S / store.scale(card["id"])          # pixels par mm réel
     img = QImage(str(store.root / card["image"])).convertToFormat(QImage.Format_ARGB32)
+    if img.width() != vision.N:                      # carton archivé : remis à l'échelle
+        img = img.scaled(vision.N, vision.N, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
     for i, r in enumerate(store.shots(card["id"]), 1):
@@ -43,6 +45,14 @@ def build(store, sid, width=680):
     pending = sum(not c["valide"] for c in cards)
     if pending:
         out.append(f"<p style='color:#b45309'><b>Provisoire : {pending} carton(s) non validé(s).</b></p>")
+    twins = doublons.find(store)
+    seen = set()
+    for n, c in enumerate(cards, 1):
+        for hit in twins.get(c["id"], []):
+            pair = frozenset((c["id"], hit["autre"]))
+            if pair not in seen:
+                seen.add(pair)
+                out.append(f"<p style='color:#b91c1c'><b>Carton {n} — {e(doublons.describe(store, hit))}.</b></p>")
     marks = [r for c in cards for r in store.shots(c["id"])]
     auto = [r["confiance"] for r in marks if r["confiance"] is not None]
     if auto:

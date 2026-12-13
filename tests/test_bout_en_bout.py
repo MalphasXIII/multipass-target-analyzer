@@ -13,12 +13,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from multipass import adjust, detection, report, scoring, vision
+from multipass import adjust, detection, doublons, report, scoring, vision
 
 SHOTS = [(0, 3), (12, 14), (-18, 6), (8, -25), (-35, -20), (30, 33), (-9, -11), (22, -4)]   # mm, y vers le haut
 
 
-def synthetic_photo(path):
+def synthetic_photo(path, corners=((60, 30), (1450, 0), (1500, 1500), (0, 1440)), shots=SHOTS):
     s, c = 8, vision.C
     img = np.full((vision.N, vision.N), 222, np.uint8)
     cv2.circle(img, (int(c), int(c)), round(vision.BLACK * s), 28, -1, cv2.LINE_AA)
@@ -31,12 +31,12 @@ def synthetic_photo(path):
             (w, h), _ = cv2.getTextSize(str(d), cv2.FONT_HERSHEY_SIMPLEX, .9, 2)
             cv2.putText(img, str(d), (x - w // 2, y + h // 2), cv2.FONT_HERSHEY_SIMPLEX, .9,
                         225 if d >= 7 else 25, 2, cv2.LINE_AA)
-    for x, y in SHOTS:
+    for x, y in shots:
         cv2.circle(img, (int(c + x * s), int(c - y * s)), round(2.25 * s), 135, -1, cv2.LINE_AA)
     big = np.full((1500, 1500), 235, np.uint8)
     big[190:190 + vision.N, 190:190 + vision.N] = img
     src = np.float32([[0, 0], [1500, 0], [1500, 1500], [0, 1500]])
-    dst = np.float32([[60, 30], [1450, 0], [1500, 1500], [0, 1440]])          # prise de vue inclinée
+    dst = np.float32(corners)          # prise de vue inclinée
     out = cv2.warpPerspective(big, cv2.getPerspectiveTransform(src, dst), (1500, 1500), borderValue=235)
     cv2.imwrite(str(path), cv2.cvtColor(out, cv2.COLOR_GRAY2BGR))
 
@@ -129,6 +129,41 @@ def main():
         window.tabs.setCurrentIndex(i)
         app.processEvents()
     assert (tmp / "rapport.pdf").stat().st_size > 5000
+
+    # seconde photo du même carton, autre angle : signalée ; autre carton : non
+    assert not doublons.find(store)
+    again, other = tmp / "encore.png", tmp / "autre.png"
+    synthetic_photo(again, ((0, 0), (1500, 50), (1440, 1470), (40, 1500)))
+    synthetic_photo(other, shots=[(-x, -y) for x, y in SHOTS])
+    first = window.cid
+    store.import_photos([str(again), str(other)])
+    twins = doublons.find(store)
+    print("doublons :", [doublons.describe(store, h) for h in twins.get(first, [])])
+    assert len(twins) == 2 and twins[first][0]["niveau"] == "probable"
+    window.tabs.setCurrentIndex(0)
+    window.reload_cards(first)
+    assert window.distinct.isVisibleTo(window) and "doublon" in window.cards.item(window.cards.currentRow()).text()
+    window.mark_distinct()
+    assert not doublons.find(store) and not window.distinct.isVisibleTo(window)
+
+    # la validation archive les images ; le carton reste affichable et ré-analysable
+    card = store.card(first)
+    size = lambda: sum((store.root / store.card(first)[k]).stat().st_size for k in ("photo", "image"))
+    heavy, shots_before = size(), len(store.shots(first))
+    window.reload_cards(first)
+    window.tabs.setCurrentIndex(0)
+    window.validate()
+    assert size() < heavy / 2 and len(store.shots(first)) == shots_before
+    print(f"archivage : {heavy // 1024} Ko -> {size() // 1024} Ko")
+    window.reload_cards(first)
+    assert canvas.pix.width() < vision.N
+    canvas.mode = "add"
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=canvas.to_screen(-40, 40).toPoint())
+    assert abs(store.shots(first)[-1]["x"] + 40) < 0.6                     # l'échelle tient
+    window.rotate()
+    store.redetect(first)
+    assert len(store.shots(first)) == len(SHOTS)
+    report.export_pdf(store, window.sid, tmp / "rapport2.pdf")
     print("OK")
 
 

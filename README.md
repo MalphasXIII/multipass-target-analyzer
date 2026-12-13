@@ -45,6 +45,19 @@ Ces réglages ne changent que l'affichage, jamais la photo enregistrée ni la d�
 | Niveaux auto | étire l'histogramme : noir à 0, blanc à 255 |
 | Histogramme | glisser les curseurs noir, neutre et blanc |
 
+### Doublons
+
+Chaque carton est comparé aux autres (pris à moins de 7 jours d'écart) : impacts superposés à moins de
+1,8 mm, avec le score et l'écart de temps en appui. Un doublon est signalé dans la liste, dans le
+compte rendu et à l'import ; rien n'est supprimé. Supprimer le carton en trop, ou cliquer sur
+« Ce sont deux cartons différents ».
+
+### Archivage à la validation
+
+« Valider ce carton » réduit les deux images stockées (photo à 900 px, carton redressé à 720 px, JPEG),
+soit environ 100 Ko par carton. C'est irréversible dans la base : garder les originaux ailleurs si besoin.
+Une nouvelle détection sur un carton archivé est moins fiable.
+
 ## Détection multipasse
 
 Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :
