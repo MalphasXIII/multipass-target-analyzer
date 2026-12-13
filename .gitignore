@@ -6,3 +6,4 @@ __pycache__/
 *.heic
 *.pdf
 .DS_Store
+!docs/*.jpg
