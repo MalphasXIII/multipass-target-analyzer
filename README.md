@@ -1,142 +1,90 @@
-# MULTIPASS TARGET ANALYZER
+<div align="center">
 
-Analyse de cartons de tir 10 m à partir de photos, sur Mac : détection des impacts, calibrage,
-notation carton et équivalent ISSF, statistiques, historique des séances.
+# 🎯 MULTIPASS TARGET ANALYZER
 
-## Installation (Mac)
+### Tu tires. Tu photographies. Il compte.
 
-Prérequis : Python 3.9 ou plus récent.
+Une photo de ton carton devient un score, une dérive, un groupement et une courbe de progression.<br>
+Sur Mac, en local, sans matériel de cible électronique.
+
+**[Installer](#installer-en-3-commandes)** · **[Guide complet](docs/GUIDE.md)** · **[Fonctions comparées](FONCTIONNALITES.md)**
+
+<img src="docs/banniere.jpg" alt="À gauche la photo du carton, à droite le carton redressé avec les impacts repérés et numérotés" width="100%">
+
+</div>
+
+## Ce que ça donne en vrai
+
+Cinq séances réelles au Crosman 1377 à 7 m, 225 plombs. Toutes les images de cette page en viennent.
+
+| | 06/12 | 09/12 |
+|---|:---:|:---:|
+| Moyenne par plomb (carton) | 5,4 | **8,3** |
+| Dérive du point moyen | 35,3 mm | **2,8 mm** |
+
+Ce sont la pire et la meilleure séance, à trois jours d'écart. La courbe complète, rechutes comprises, est [plus bas](#tu-progresses-ou-tu-te-racontes-des-histoires-).
+
+## Chaque impact, noté
+
+Le carton est redressé, les trous repérés, chacun avec sa valeur carton, son équivalent ISSF et un
+**indice de confiance**. Un point mal placé ? Tu le glisses à la souris.
+
+<img src="docs/carton.jpg" alt="Onglet Cartons : carton redressé, dix impacts numérotés, scores et confiance" width="100%">
+
+## Le compte rendu façon stand de tir
+
+Séries, total, décimal, moyenne, mouches, groupement, dérive. Export PDF en un clic.
+
+<img src="docs/compte-rendu.jpg" alt="Compte rendu de séance avec tableaux de résultats et de séries" width="100%">
+
+## Où partent tes plombs
+
+Cumule les séances de ton choix. La croix rouge est ton point moyen : c'est ta correction à faire.
+
+<img src="docs/cumul.jpg" alt="225 impacts cumulés sur la cible, avec point moyen et cercle R50" width="100%">
+
+Une carte de chaleur est aussi disponible.
+
+## Tu progresses, ou tu te racontes des histoires ?
+
+<img src="docs/progression.jpg" alt="Courbes de moyenne, dérive et groupement séance après séance" width="100%">
+
+## Pour les trous douteux
+
+Fausses couleurs, niveaux automatiques, histogramme, zoom.
+
+<img src="docs/fausses-couleurs.jpg" alt="Carton en fausses couleurs, zoomé sur les impacts" width="100%">
+
+## Et aussi
+
+- 📸 **Détection en quatre passes** croisées, pas un simple seuil de gris
+- 📐 **Correction de l'angle de prise de vue** : pas besoin de photographier bien en face
+- 👯 **Détection des doublons** : deux photos du même carton ne comptent pas double
+- 🗂️ **Séances automatiques** d'après l'heure des photos, à scinder ou fusionner
+- 🗜️ **Archivage léger** : environ 100 Ko par carton validé
+- 🔒 **Rien ne sort de ta machine** : ni compte, ni cloud
+- 📤 Export CSV et sauvegarde de la base
+
+## Installer en 3 commandes
+
+Il faut un Mac et Python 3.9 ou plus récent.
 
 ```bash
 git clone https://github.com/MalphasXIII/multipass-target-analyzer.git
 cd multipass-target-analyzer
-bash lancer.command          # installe puis lance
-bash installer_app.command   # facultatif : crée l'application dans ~/Applications
+bash lancer.command
 ```
 
-Sans git : « Code > Download ZIP » sur GitHub, décompresser, puis `bash lancer.command`.
+Pour avoir l'application dans `~/Applications` : `bash installer_app.command`.
+Sans git : « Code > Download ZIP », décompresser, puis `bash lancer.command`.
 
-## Utilisation
+Ensuite : envoie les photos **originales** sur le Mac (AirDrop), « Importer des photos », vérifie, valide.
 
-1. Envoyer les photos **originales** au Mac (AirDrop) : elles contiennent l'heure de prise de vue.
-2. Saisir le **côté du carton** en mm (140 par défaut), puis « Importer des photos ». Une séance par jour.
-3. Vérifier chaque carton et le valider.
+## Avant de te lancer
 
-### Corriger les impacts
-
-| Action | Comment |
-|---|---|
-| Déplacer | mode `D`, glisser ; flèches = 0,1 mm, Maj + flèches = 1 mm |
-| Ajouter | mode `A`, cliquer (y compris sur un impact existant : trous fusionnés) |
-| Retirer | mode `R` et clic, ou clic droit, ou `Suppr` sur l'impact sélectionné |
-| Annuler | `⌘Z` |
-
-« Contrôler le calibrage » superpose les anneaux théoriques et le centre à la photo redressée.
-
-### Voir l'image
-
-Ces réglages ne changent que l'affichage, jamais la photo enregistrée ni la détection.
-
-| Réglage | Comment |
-|---|---|
-| Zoom | boutons `Zoom −` / `Zoom +` / `Ajuster` (touches `-`, `+`, `0`), molette ou pincement |
-| Se déplacer | glisser le fond de l'image (ou bouton du milieu) |
-| Rendu | Couleurs, Gris, Négatif, Fausses couleurs |
-| Niveaux auto | étire l'histogramme : noir à 0, blanc à 255 |
-| Histogramme | glisser les curseurs noir, neutre et blanc |
-
-### Doublons
-
-Chaque carton est comparé aux autres (pris à moins de 7 jours d'écart) : impacts superposés à moins de
-1,8 mm, avec le score et l'écart de temps en appui. Un doublon est signalé dans la liste, dans le
-compte rendu et à l'import ; rien n'est supprimé. Supprimer le carton en trop, ou cliquer sur
-« Ce sont deux cartons différents ».
-
-### Archivage à la validation
-
-« Valider ce carton » réduit les deux images stockées (photo à 900 px, carton redressé à 720 px, JPEG),
-soit environ 100 Ko par carton. C'est irréversible dans la base : garder les originaux ailleurs si besoin.
-Une nouvelle détection sur un carton archivé est moins fiable.
-
-### Séances
-
-Les photos d'une même journée forment une séance. « Scinder au carton choisi » envoie ce carton et les
-suivants dans une nouvelle séance ; « Fusionner avec la précédente » fait l'inverse. À l'import, une photo
-rejoint la séance du jour la plus proche en heure. Dans « Impacts cumulés », cocher les séances à réunir.
-
-## Détection multipasse
-
-Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :
-
-| Passe | Ce qu'elle cherche |
-|---|---|
-| fond | écart à la médiane des pixels situés à la même distance du centre |
-| modèle | différence avec un carton vierge de référence (`multipass/reference.png`) |
-| matière | teintes qui ne sont ni du papier ni de l'encre (trous gris, noirs profonds) |
-| contour | arcs de cercle au diamètre du plomb, absents de l'impression |
-
-Les propositions proches sont regroupées. Un modèle logistique (`multipass/modele.json`) note chaque
-groupe à partir de l'accord entre passes, de la forme et du bord du trou : c'est la **confiance**.
-Le centre retenu est la moyenne des positions des passes, pondérée par leur réponse.
-
-- confiance ≥ 50 % : impact retenu ;
-- 12 à 50 % : retenu seulement pour compléter le nombre de « Plombs tirés », affiché en orange ;
-- sous 12 % : écarté. Mieux vaut un impact manquant qu'un impact inventé.
-
-Mesure sur neuf cartons réels (87 impacts repérés à l'œil, chaque carton noté par un modèle entraîné
-sur les huit autres) : **82 trouvés, 5 oubliés, 3 inventés**, erreur de position médiane 0,3 mm.
-Confiance ≥ 80 % : 71 détections justes sur 72. L'ancienne détection à une passe : 72 / 15 / 11.
-Ces chiffres sont un peu optimistes : les réglages et le carton de référence viennent des mêmes
-photos, d'un seul modèle de carton. Sur d'autres cartons ou un autre éclairage, attendre moins bien.
-
-## Calibrage
-
-1. Le visuel noir (ellipse) donne une première position et l'échelle apparente.
-2. Une homographie corrige la perspective ; les chiffres imprimés fixent la rotation.
-3. Les lignes des anneaux sont relevées tous les 2°, avec une position sous-pixel par
-   **interpolation quadratique** (sommet de la parabole).
-4. Un **polynôme de degré 2** en x et y, pour chaque axe, est ajusté par moindres carrés robustes :
-   `d(x,y) = a0 + a1·x + a2·y + a3·x² + a4·x·y + a5·y²`. Il corrige le résidu d'angle et la courbure du carton.
-5. Le **centre** de la cible est l'image de (0,0) par cette transformation.
-
-Si une ombre ou un reflet trompe le visuel noir, les lignes des anneaux prennent le relais. Un calibrage
-à plus de 0,5 mm d'erreur est **refusé** plutôt que noté. Le recalage tient sous une ombre portée, mais
-la détection des impacts, elle, s'y trompe : photographier en lumière uniforme, sans ombre ni reflet.
-
-Toutes les dimensions sont proportionnelles au côté saisi. Modèle de carton pris en charge :
-cercle 1 = 0,940 × côté, visuel noir (zones 7 à 10) = 0,386 × côté. Pour 140 mm : 132 mm et 54 mm.
-À vérifier à la règle ; un autre modèle de carton demande d'adapter `RATIOS` dans `multipass/vision.py`.
-
-## Notation
-
-- Le plomb (4,5 mm par défaut) qui touche la ligne compte la zone supérieure. Décimales au dixième.
-- Équivalent ISSF : mêmes impacts en mm, rapportés à 10 m, sur la cible pistolet 10 m
-  (10 = 11,5 mm, mouche = 5 mm, écart entre zones = 8 mm au rayon). Ce n'est pas un score homologué.
-
-## Fonctions
-
-Séries, total, décimal, moyenne, 10 et mouches ; point moyen, dérive et test de significativité,
-rayon moyen, R50, écart extrême, écarts-types ; score recentré ; impacts isolés ; carte de chaleur ;
-progression ; cartons d'essai ; compte rendu PDF ; export CSV ; sauvegarde.
-Comparaison avec les logiciels de stand : [FONCTIONNALITES.md](FONCTIONNALITES.md).
-
-## Données
-
-`~/Documents/MultipassTargetAnalyzer/` : base SQLite et photos. Rien ne sort de la machine.
-
-## Limites
-
-- Le détecteur est entraîné sur un carton de 140 mm et des plombs de 4,5 mm.
-- La détection se trompe encore sur les trous fusionnés, les déchirures et certains trous sombres sur le noir.
-  La validation à l'œil reste nécessaire.
-- L'ordre des tirs n'est pas déductible d'une photo finale.
-
-## Développement
-
-```bash
-pip install -r requirements.txt
-python tests/test_bout_en_bout.py
-```
-
-Le test fabrique un carton synthétique vu de travers. Le workflow `.github/workflows/macos.yml`
-l'exécute sur macOS à chaque push.
+- Conçu pour les **cartons 140 mm du modèle ci-dessus** et des plombs de 4,5 mm. Un autre carton demande
+  une adaptation du code.
+- Photographie en **lumière uniforme**. Sous une ombre ou un reflet, la détection se trompe.
+- Elle n'est pas infaillible : sur neuf cartons réels, 82 impacts trouvés sur 87, 3 inventés
+  ([détail de la mesure](docs/GUIDE.md#détection-multipasse)). **Vérifie chaque carton.**
+- L'équivalent ISSF est un repère pour te comparer à toi-même, pas un score homologué.
