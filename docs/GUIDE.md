@@ -16,6 +16,12 @@ bash installer_app.command   # facultatif : crée l'application dans ~/Applicati
 
 Sans git : « Code > Download ZIP » sur GitHub, décompresser, puis `bash lancer.command`.
 
+## Langue
+
+Menu « Langue » en haut à gauche : français, anglais, hindi. Au premier lancement, la langue du système
+(anglais si elle n'est pas prise en charge). Le choix est mémorisé. Les textes sont dans `multipass/i18n.py` ;
+les en-têtes de l'export CSV ne sont pas traduits.
+
 ## Utilisation
 
 1. Envoyer les photos **originales** au Mac (AirDrop) : elles contiennent l'heure de prise de vue.

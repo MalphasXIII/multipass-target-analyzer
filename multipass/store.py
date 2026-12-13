@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import detection, scoring, vision
+from .i18n import tr
 
 try:
     from pillow_heif import register_heif_opener
@@ -118,12 +119,12 @@ class Store:
             try:
                 sha = hashlib.sha1(Path(p).read_bytes()).hexdigest()
                 if self.q("SELECT 1 FROM carton WHERE sha=?", sha):
-                    messages.append(f"{Path(p).name} : déjà importée.")
+                    messages.append(tr("{name} : déjà importée.", name=Path(p).name))
                     continue
                 bgr, taken, source = load_photo(p)
                 loaded.append((taken, str(p), sha, bgr, source))
             except Exception as e:
-                messages.append(f"{Path(p).name} : illisible ({e}).")
+                messages.append(tr("{name} : illisible ({error}).", name=Path(p).name, error=e))
         last = None
         for i, (taken, p, sha, bgr, source) in enumerate(sorted(loaded, key=lambda t: (t[0], t[1]))):
             progress(i, len(loaded))

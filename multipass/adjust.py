@@ -9,6 +9,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from .i18n import tr
+
 RENDERS = ("Couleurs", "Gris", "Négatif", "Fausses couleurs")
 DEFAULT = (0, 128, 255)             # noir, neutre, blanc
 
@@ -93,7 +95,7 @@ class Histogram(QWidget):
             p.drawPolygon(QPolygonF([QPointF(x, h + 1), QPointF(x - 7, h + 12), QPointF(x + 7, h + 12)]))
         p.setPen(self.palette().text().color())
         p.drawText(QRectF(0, h + 12, self.width(), 14), Qt.AlignCenter,
-                   "Noir {} · Neutre {} · Blanc {}".format(*self.levels))
+                   tr("Noir {b} · Neutre {n} · Blanc {w}", **dict(zip("bnw", self.levels))))
 
     def mousePressEvent(self, ev):
         x = ev.position().x()

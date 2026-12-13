@@ -9,6 +9,7 @@ from datetime import datetime
 from itertools import combinations
 
 from . import scoring
+from .i18n import tr
 
 TOL = 1.8          # mm : deux impacts « au même endroit »
 MIN_SHOTS = 4
@@ -78,12 +79,13 @@ def delay(seconds):
         return f"{seconds} s"
     if seconds < 5400:
         return f"{round(seconds / 60)} min"
-    return f"{round(seconds / 3600)} h" if seconds < 2 * 86400 else f"{round(seconds / 86400)} j"
+    return f"{round(seconds / 3600)} h" if seconds < 2 * 86400 else f"{round(seconds / 86400)} " + tr("j")
 
 
 def describe(store, hit):
     other = store.card(hit["autre"])
     rank = [c["id"] for c in store.cards(other["session_id"])].index(other["id"]) + 1
     when = datetime.fromisoformat(other["prise"]).strftime("%d/%m %H:%M")
-    return (f"Doublon {hit['niveau']} du carton {rank} ({when}) : {hit['communs']}/{hit['sur']} impacts superposés, "
-            f"écart {delay(hit['secondes'])}, scores {hit['scores'][0]} / {hit['scores'][1]}")
+    return tr("Doublon {level} du carton {rank} ({when}) : {common}/{of} impacts superposés, écart {gap}, scores {a} / {b}",
+              level=tr(hit["niveau"]), rank=rank, when=when, common=hit["communs"], of=hit["sur"],
+              gap=delay(hit["secondes"]), a=hit["scores"][0], b=hit["scores"][1])

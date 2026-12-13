@@ -194,6 +194,24 @@ def main():
     shift = np.hypot(*np.subtract(geom["center"], clean["center"]))
     print(f"avec ombre : calibrage {geom['rms'][1]:.2f} mm, centre déplacé de {shift:.1f} px")
     assert geom["rms"][1] < vision.GOOD_RMS and shift < 6
+    # changement de langue à chaud : chaque vue se construit, et le choix est mémorisé
+    from multipass import i18n
+    from multipass.app import start
+    for code, word in (("en", "Cards"), ("hi", "कार्ड"), ("fr", "Cartons")):
+        window.set_language(code)
+        window = app.window
+        assert i18n.current == code and window.tabs.tabText(0) == word
+        for i in range(4):
+            window.tabs.setCurrentIndex(i)
+            app.processEvents()
+        window.tabs.setCurrentIndex(0)
+        report.export_pdf(store, window.sid, tmp / f"rapport_{code}.pdf")
+    window.set_language("hi")
+    window.side.setValue(150)
+    assert i18n.read_settings(store.root / "reglages.json") == {"langue": "hi", "cote": 150}
+    window = start(store)
+    assert i18n.current == "hi" and window.side.value() == 150
+    i18n.current = "fr"
     print("OK")
 
 

@@ -6,14 +6,15 @@ from datetime import datetime
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QLocale, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import adjust, doublons, draw, report, scoring, vision
+from . import adjust, doublons, draw, i18n, report, scoring, vision
+from .i18n import tr
 from .store import Store
 
 
@@ -76,7 +77,7 @@ class Canvas(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         if not self.pix:
-            p.drawText(self.rect(), Qt.AlignCenter, "Importe des photos, ou choisis une séance à gauche.")
+            p.drawText(self.rect(), Qt.AlignCenter, tr("Importe des photos, ou choisis une séance à gauche."))
             return
         o, k = self.frame()
         p.drawPixmap(QRectF(o.x(), o.y(), vision.N * k, vision.N * k), self.pix, QRectF(self.pix.rect()))
@@ -226,30 +227,38 @@ class Window(QMainWindow):
 
         left = QWidget()
         lv = QVBoxLayout(left)
-        lv.addWidget(QLabel("Côté du carton (mm)"))
+        self.language = QComboBox()
+        for code, name in i18n.LANGUAGES.items():
+            self.language.addItem(name, code)
+        self.language.setCurrentIndex(self.language.findData(i18n.current))
+        self.language.currentIndexChanged.connect(lambda _: self.set_language(self.language.currentData()))
+        row = QFormLayout()
+        row.addRow(tr("Langue"), self.language)
+        lv.addLayout(row)
+        lv.addWidget(QLabel(tr("Côté du carton (mm)")))
         self.side = QDoubleSpinBox()
         self.side.setRange(50, 600)
         self.settings = self.store.root / "reglages.json"
-        self.side.setValue(json.loads(self.settings.read_text())["cote"] if self.settings.exists() else 140)
-        self.side.valueChanged.connect(lambda v: self.settings.write_text(json.dumps({"cote": v})))
+        self.side.setValue(i18n.read_settings(self.settings).get("cote", 140))
+        self.side.valueChanged.connect(lambda v: i18n.save_setting(self.settings, "cote", v))
         lv.addWidget(self.side)
-        self.button(lv, "Importer des photos…", self.import_dialog)
-        lv.addWidget(QLabel("Séances"))
+        self.button(lv, tr("Importer des photos…"), self.import_dialog)
+        lv.addWidget(QLabel(tr("Séances")))
         self.sessions = QListWidget()
         self.sessions.currentItemChanged.connect(lambda it, _: it and self.open_session(it.data(Qt.UserRole)))
         lv.addWidget(self.sessions, 1)
-        b = self.button(lv, "Scinder au carton choisi", self.split_session)
-        b.setToolTip("Le carton sélectionné et les suivants forment une nouvelle séance")
-        self.button(lv, "Fusionner avec la précédente", self.merge_session)
-        self.button(lv, "Supprimer la séance", self.delete_session)
-        self.button(lv, "Exporter tout en CSV…", self.export_csv)
-        self.button(lv, "Sauvegarder la base…", self.backup)
+        b = self.button(lv, tr("Scinder au carton choisi"), self.split_session)
+        b.setToolTip(tr("Le carton sélectionné et les suivants forment une nouvelle séance"))
+        self.button(lv, tr("Fusionner avec la précédente"), self.merge_session)
+        self.button(lv, tr("Supprimer la séance"), self.delete_session)
+        self.button(lv, tr("Exporter tout en CSV…"), self.export_csv)
+        self.button(lv, tr("Sauvegarder la base…"), self.backup)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.cards_tab(), "Cartons")
-        self.tabs.addTab(self.report_tab(), "Compte rendu")
-        self.tabs.addTab(self.synth_tab(), "Impacts cumulés")
-        self.tabs.addTab(self.progress_tab(), "Progression")
+        self.tabs.addTab(self.cards_tab(), tr("Cartons"))
+        self.tabs.addTab(self.report_tab(), tr("Compte rendu"))
+        self.tabs.addTab(self.synth_tab(), tr("Impacts cumulés"))
+        self.tabs.addTab(self.progress_tab(), tr("Progression"))
         self.tabs.currentChanged.connect(lambda _: self.refresh_views())
         split = QSplitter()
         split.addWidget(left)
@@ -263,6 +272,11 @@ class Window(QMainWindow):
         b.clicked.connect(lambda _=False: slot())
         layout.addWidget(b)
         return b
+
+    def set_language(self, code):
+        """Enregistre la langue et reconstruit la fenêtre sur la même vue."""
+        i18n.save_setting(self.settings, "langue", code)
+        start(self.store, self)
 
     def cards_tab(self):
         w = QWidget()
@@ -279,7 +293,7 @@ class Window(QMainWindow):
         v = QVBoxLayout(side)
         tools = QHBoxLayout()
         self.modes = QButtonGroup(self)
-        for text, mode, key in (("Déplacer (D)", "move", "D"), ("Ajouter (A)", "add", "A"), ("Retirer (R)", "del", "R")):
+        for text, mode, key in ((tr("Déplacer (D)"), "move", "D"), (tr("Ajouter (A)"), "add", "A"), (tr("Retirer (R)"), "del", "R")):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setChecked(mode == "move")
@@ -288,7 +302,7 @@ class Window(QMainWindow):
             self.modes.addButton(b)
             tools.addWidget(b)
         v.addLayout(tools)
-        self.button(v, "Annuler (⌘Z)", self.canvas.undo)
+        self.button(v, tr("Annuler (⌘Z)"), self.canvas.undo)
         QShortcut(QKeySequence.Undo, self, self.canvas.undo)
         form = QFormLayout()
         self.when = QDateTimeEdit()
@@ -297,10 +311,10 @@ class Window(QMainWindow):
         self.expected = QSpinBox()
         self.expected.setRange(1, 60)
         self.expected.valueChanged.connect(lambda n: self.save_card("attendus", n))
-        self.sighter = QCheckBox("Carton d'essai (hors score)")
+        self.sighter = QCheckBox(tr("Carton d'essai (hors score)"))
         self.sighter.toggled.connect(lambda b: self.save_card("essai", int(b)))
-        form.addRow("Heure", self.when)
-        form.addRow("Plombs tirés", self.expected)
+        form.addRow(tr("Heure"), self.when)
+        form.addRow(tr("Plombs tirés"), self.expected)
         form.addRow(self.sighter)
         v.addLayout(form)
         self.summary = QLabel()
@@ -310,22 +324,22 @@ class Window(QMainWindow):
         self.summary.setAlignment(Qt.AlignTop)
         scroll.setWidget(self.summary)
         v.addWidget(scroll, 1)
-        self.marks = QCheckBox("Afficher les impacts")
+        self.marks = QCheckBox(tr("Afficher les impacts"))
         self.marks.setChecked(True)
         self.marks.toggled.connect(self.toggle_marks)
         v.addWidget(self.marks)
-        rings = QCheckBox("Contrôler le calibrage")
+        rings = QCheckBox(tr("Contrôler le calibrage"))
         rings.toggled.connect(lambda on: (setattr(self.canvas, "rings", on), self.canvas.update()))
         v.addWidget(rings)
-        self.button(v, "Valider ce carton ✓", self.validate)
-        self.distinct = self.button(v, "Ce sont deux cartons différents", self.mark_distinct)
+        self.button(v, tr("Valider ce carton ✓"), self.validate)
+        self.distinct = self.button(v, tr("Ce sont deux cartons différents"), self.mark_distinct)
         self.distinct.setVisible(False)
-        self.button(v, "Pivoter de 90°", self.rotate)
-        self.button(v, "Relancer la détection", self.redetect)
-        self.button(v, "Voir la photo d'origine", self.original)
-        self.button(v, "Supprimer ce carton", self.delete_card)
-        help_ = QLabel("Clic droit : retirer\nZoom : molette, pincement ou + / − · glisser le fond pour se déplacer\nImpact sélectionné : flèches (0,1 mm), "
-                       "Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection")
+        self.button(v, tr("Pivoter de 90°"), self.rotate)
+        self.button(v, tr("Relancer la détection"), self.redetect)
+        self.button(v, tr("Voir la photo d'origine"), self.original)
+        self.button(v, tr("Supprimer ce carton"), self.delete_card)
+        help_ = QLabel(tr("Clic droit : retirer\nZoom : molette, pincement ou + / − · glisser le fond pour se déplacer\nImpact sélectionné : "
+                          "flèches (0,1 mm), Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection"))
         help_.setWordWrap(True)
         help_.setStyleSheet("color: gray")
         v.addWidget(help_)
@@ -337,20 +351,21 @@ class Window(QMainWindow):
         """Barre d'image, carton et histogramme."""
         column = QVBoxLayout()
         bar = QHBoxLayout()
-        for text, slot, keys, tip in (("Zoom −", lambda: self.canvas.zoom_by(1 / 1.5), "-", "Touche -"),
-                                      ("Zoom +", lambda: self.canvas.zoom_by(1.5), "+", "Touche +"),
-                                      ("Ajuster", self.canvas.fit, "0", "Image entière (touche 0)")):
+        for text, slot, keys, tip in ((tr("Zoom −"), lambda: self.canvas.zoom_by(1 / 1.5), "-", tr("Touche -")),
+                                      (tr("Zoom +"), lambda: self.canvas.zoom_by(1.5), "+", tr("Touche +")),
+                                      (tr("Ajuster"), self.canvas.fit, "0", tr("Image entière (touche 0)"))):
             b = self.button(bar, text, slot)
             b.setToolTip(tip)
             QShortcut(QKeySequence(keys), self, slot)
         bar.addStretch(1)
         self.render = QComboBox()
-        self.render.addItems(adjust.RENDERS)
-        self.render.currentTextChanged.connect(lambda t: self.canvas.set_display(render=t))
+        for name in adjust.RENDERS:
+            self.render.addItem(tr(name), name)
+        self.render.currentIndexChanged.connect(lambda _: self.canvas.set_display(render=self.render.currentData()))
         bar.addWidget(self.render)
         self.histogram = adjust.Histogram()
-        self.button(bar, "Niveaux auto", self.auto_levels)
-        self.button(bar, "Réinitialiser", self.reset_display)
+        self.button(bar, tr("Niveaux auto"), self.auto_levels)
+        self.button(bar, tr("Réinitialiser"), self.reset_display)
         self.histogram.changed.connect(lambda: self.canvas.set_display(levels=self.histogram.levels))
         self.canvas.loaded.connect(self.histogram.set_image)
         column.addLayout(bar)
@@ -372,13 +387,13 @@ class Window(QMainWindow):
         v = QVBoxLayout(w)
         form = QHBoxLayout()
         self.fields = {}
-        for key, label in (("titre", "Titre"), ("arme", "Arme"), ("plomb", "Plomb"), ("notes", "Notes")):
+        for key, label in (("titre", tr("Titre")), ("arme", tr("Arme")), ("plomb", tr("Plomb")), ("notes", tr("Notes"))):
             form.addWidget(QLabel(label))
             e = QLineEdit()
             e.editingFinished.connect(lambda k=key: self.save_session(k, self.fields[k].text()))
             self.fields[key] = e
             form.addWidget(e, 2 if key == "notes" else 1)
-        for key, label, lo, hi in (("cote", "Carton (mm)", 50, 600), ("distance", "Distance (m)", 1, 100), ("calibre", "Calibre (mm)", 2, 12)):
+        for key, label, lo, hi in (("cote", tr("Carton (mm)"), 50, 600), ("distance", tr("Distance (m)"), 1, 100), ("calibre", tr("Calibre (mm)"), 2, 12)):
             form.addWidget(QLabel(label))
             s = QDoubleSpinBox()
             s.setRange(lo, hi)
@@ -389,19 +404,19 @@ class Window(QMainWindow):
         v.addLayout(form)
         self.report = QTextBrowser()
         v.addWidget(self.report)
-        self.button(v, "Exporter en PDF…", self.export_pdf)
+        self.button(v, tr("Exporter en PDF…"), self.export_pdf)
         return w
 
     def synth_tab(self):
         w = QWidget()
         h = QHBoxLayout(w)
         side = QVBoxLayout()
-        side.addWidget(QLabel("Séances cumulées"))
+        side.addWidget(QLabel(tr("Séances cumulées")))
         self.picker = QListWidget()
         self.picker.itemChanged.connect(lambda _: self.picked())
         side.addWidget(self.picker, 1)
-        for text, choose in (("Toutes", lambda: {s["id"] for s in self.store.sessions()}),
-                             ("Aucune", set), ("Séance courante", lambda: None)):
+        for text, choose in ((tr("Toutes"), lambda: {s["id"] for s in self.store.sessions()}),
+                             (tr("Aucune"), set), (tr("Séance courante"), lambda: None)):
             self.button(side, text, lambda c=choose: self.pick(c()))
         box = QWidget()
         box.setLayout(side)
@@ -409,8 +424,8 @@ class Window(QMainWindow):
         h.addWidget(box)
         v = QVBoxLayout()
         options = QHBoxLayout()
-        self.heat = QCheckBox("Carte de chaleur")
-        self.issf = QCheckBox("Sur cible ISSF")
+        self.heat = QCheckBox(tr("Carte de chaleur"))
+        self.issf = QCheckBox(tr("Sur cible ISSF"))
         for c in (self.heat, self.issf):
             c.toggled.connect(lambda _: self.refresh_views())
             options.addWidget(c)
@@ -444,7 +459,7 @@ class Window(QMainWindow):
         self.picker.clear()
         for s in self.store.sessions():
             st = self.store.analyse(s["id"])[0]
-            it = QListWidgetItem(report.when(s["debut"]) + (f" · {st['n']} pl." if st else ""))
+            it = QListWidgetItem(report.when(s["debut"]) + (tr(" · {n} pl.", n=st["n"]) if st else ""))
             it.setData(Qt.UserRole, s["id"])
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if s["id"] in sids else Qt.Unchecked)
@@ -463,14 +478,14 @@ class Window(QMainWindow):
         size = max(300, min(self.tabs.width() - 260, self.tabs.height() - 130))
         self.synth.setPixmap(QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         if not st:
-            self.synth_text.setText("Aucun impact : coche au moins une séance.")
+            self.synth_text.setText(tr("Aucun impact : coche au moins une séance."))
             return
         # chaque séance est notée avec ses propres réglages, puis on moyenne par plomb
         mean = {face: sum(x[face]["moy"] * x["n"] for _, x, _ in picked) / st["n"] for face in scoring.FACES}
-        text = (f"{len(picked)} séance(s) · {st['n']} plombs · moyenne {mean['carton']:.2f} "
-                f"(ISSF {mean['issf']:.2f}) · dérive {st['derive']:.1f} mm à {st['cadran']} · R50 {st['r50']:.1f} mm")
+        text = tr("{s} séance(s) · {n} plombs · moyenne {card:.2f} (ISSF {issf:.2f}) · dérive {drift:.1f} mm à {clock} · R50 {r50:.1f} mm",
+                  s=len(picked), n=st["n"], card=mean["carton"], issf=mean["issf"], drift=st["derive"], clock=st["cadran"], r50=st["r50"])
         if len({(s["distance"], s["cote"]) for s, _, _ in picked}) > 1:
-            text += "<br><span style='color:#d97706'>Distances ou cartons différents : groupement peu comparable.</span>"
+            text += f"<br><span style='color:#d97706'>{tr('Distances ou cartons différents : groupement peu comparable.')}</span>"
         self.synth_text.setText(text)
 
     def split_session(self):
@@ -478,8 +493,8 @@ class Window(QMainWindow):
             return
         new = self.store.split_session(self.cid)
         if new is None:
-            QMessageBox.information(self, "Scinder", "Choisis le premier carton de la seconde séance "
-                                                     "(pas le premier de la liste).")
+            QMessageBox.information(self, tr("Scinder"),
+                                    tr("Choisis le premier carton de la seconde séance (pas le premier de la liste)."))
             return
         self.reload_sessions(new)
 
@@ -487,9 +502,9 @@ class Window(QMainWindow):
         if not self.sid:
             return
         if self.store.previous_same_day(self.sid) is None:
-            QMessageBox.information(self, "Fusionner", "Pas de séance antérieure le même jour.")
+            QMessageBox.information(self, tr("Fusionner"), tr("Pas de séance antérieure le même jour."))
             return
-        if self.confirm("Rattacher ces cartons à la séance précédente du même jour ?"):
+        if self.confirm(tr("Rattacher ces cartons à la séance précédente du même jour ?")):
             self.reload_sessions(self.store.merge_previous(self.sid))
 
     def progress_tab(self):
@@ -506,7 +521,7 @@ class Window(QMainWindow):
         rows = self.store.sessions()
         for s in rows:
             st = self.store.analyse(s["id"])[0]
-            text = report.when(s["debut"]) + (f"\n{st['n']} plombs · moy. {st['carton']['moy']:.2f}" if st else "")
+            text = report.when(s["debut"]) + ("\n" + tr("{n} plombs · moy. {mean:.2f}", n=st["n"], mean=st["carton"]["moy"]) if st else "")
             it = QListWidgetItem(text)
             it.setData(Qt.UserRole, s["id"])
             self.sessions.addItem(it)
@@ -534,8 +549,9 @@ class Window(QMainWindow):
     def card_label(self, n, c):
         count = len(self.store.shots(c["id"]))
         flag = "✓" if c["valide"] else "⚠︎" if count != c["attendus"] else "•"
-        twin = " · ⧉ doublon ?" if c["id"] in self.twins else ""
-        return f"{flag}  Carton {n} · {report.when(c['prise'], '%H:%M')}\n     {count}/{c['attendus']} impacts{twin}"
+        twin = tr(" · ⧉ doublon ?") if c["id"] in self.twins else ""
+        return tr("{flag}  Carton {n} · {time}\n     {count}/{expected} impacts{twin}", flag=flag, n=n,
+                  time=report.when(c["prise"], "%H:%M"), count=count, expected=c["attendus"], twin=twin)
 
     def reload_cards(self, select=None):
         self.twins = doublons.find(self.store)
@@ -576,24 +592,24 @@ class Window(QMainWindow):
         c, s = self.store.card(self.cid), self.store.session(self.sid)
         rows = self.store.shots(self.cid)
         st = scoring.stats([(r["x"], r["y"]) for r in rows], s["calibre"], s["distance"], s["cote"])
-        lines = [f"<b>{len(rows)} impacts</b> sur {c['attendus']}"]
+        lines = [tr("<b>{n} impacts</b> sur {expected}", n=len(rows), expected=c["attendus"])]
         if len(rows) != c["attendus"]:
-            lines.append("<span style='color:#d97706'>Compte différent : à corriger.</span>")
+            lines.append(f"<span style='color:#d97706'>{tr('Compte différent : à corriger.')}</span>")
         if st:
-            lines += [f"Carton : <b>{st['carton']['total']}</b> ({st['carton']['dec']:.1f})",
-                      f"Éq. ISSF : <b>{st['issf']['total']}</b> ({st['issf']['dec']:.1f})",
-                      f"Dérive : {st['derive']:.1f} mm à {st['cadran']}", f"R50 : {st['r50']:.1f} mm", ""]
+            lines += [tr("Carton : <b>{total}</b> ({dec:.1f})", total=st["carton"]["total"], dec=st["carton"]["dec"]),
+                      tr("Éq. ISSF : <b>{total}</b> ({dec:.1f})", total=st["issf"]["total"], dec=st["issf"]["dec"]),
+                      tr("Dérive : {drift:.1f} mm à {clock}", drift=st["derive"], clock=st["cadran"]), f"R50 : {st['r50']:.1f} mm", ""]
             for i, r in enumerate(rows, 1):
                 a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                 b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
-                conf = "sans note" if r["confiance"] is None else f"confiance {r['confiance']:.0%}"
+                conf = tr("sans note") if r["confiance"] is None else tr("confiance {c:.0%}", c=r["confiance"])
                 line = f"{i}. {a[1]:.1f} · ISSF {b[1]:.1f} · {conf}"
                 lines.append(f"<span style='color:#d97706'>{line}</span>" if r["douteux"] else line)
         geom = json.loads(c["geom"])
-        lines.append(f"<br>Calibrage degré 2 : {geom['rms'][0]:.2f} → {geom['rms'][1]:.2f} mm"
-                     f"<br>Centre sur la photo : {geom['center'][0]:.0f} × {geom['center'][1]:.0f} px")
+        lines.append("<br>" + tr("Calibrage degré 2 : {a:.2f} → {b:.2f} mm", a=geom["rms"][0], b=geom["rms"][1])
+                     + "<br>" + tr("Centre sur la photo : {x:.0f} × {y:.0f} px", x=geom["center"][0], y=geom["center"][1]))
         if c["source_date"] != "photo":
-            lines.append("<i>Heure reprise du fichier : vérifie-la.</i>")
+            lines.append(f"<i>{tr('Heure reprise du fichier : vérifie-la.')}</i>")
         hits = self.twins.get(self.cid, [])
         lines[1:1] = [f"<span style='color:#dc2626'><b>{doublons.describe(self.store, h)}</b></span>" for h in hits]
         self.distinct.setVisible(bool(hits))
@@ -658,10 +674,14 @@ class Window(QMainWindow):
             self.open_card(self.cid)
 
     def confirm(self, text):
-        return QMessageBox.question(self, "Confirmer", text) == QMessageBox.Yes
+        box = QMessageBox(QMessageBox.Question, tr("Confirmer"), text, parent=self)
+        yes = box.addButton(tr("Oui"), QMessageBox.YesRole)
+        box.addButton(tr("Non"), QMessageBox.NoRole)
+        box.exec()
+        return box.clickedButton() is yes
 
     def redetect(self):
-        if self.cid and self.confirm("Remplacer les impacts actuels par une nouvelle détection ?"):
+        if self.cid and self.confirm(tr("Remplacer les impacts actuels par une nouvelle détection ?")):
             self.store.redetect(self.cid)
             self.open_card(self.cid)
             self.card_changed()
@@ -671,28 +691,28 @@ class Window(QMainWindow):
             label = QLabel()
             pix = QPixmap(str(self.store.root / self.store.card(self.cid)["photo"]))
             label.setPixmap(pix.scaled(900, 800, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            label.setWindowTitle("Photo d'origine")
+            label.setWindowTitle(tr("Photo d'origine"))
             label.show()
             self._photo = label
 
     def delete_card(self):
-        if self.cid and self.confirm("Supprimer définitivement ce carton ?"):
+        if self.cid and self.confirm(tr("Supprimer définitivement ce carton ?")):
             self.store.delete_card(self.cid)
             self.reload_sessions(self.sid)
 
     def delete_session(self):
-        if self.sid and self.confirm("Supprimer définitivement cette séance et ses photos ?"):
+        if self.sid and self.confirm(tr("Supprimer définitivement cette séance et ses photos ?")):
             self.store.delete_session(self.sid)
             self.reload_sessions()
 
     def import_dialog(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Photos des cartons", "",
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Photos des cartons"), "",
                                                 "Images (*.jpg *.jpeg *.png *.heic *.HEIC *.JPG *.JPEG *.PNG)")
         if paths:
             self.do_import(paths)
 
     def do_import(self, paths):
-        bar = QProgressDialog("Analyse des cartons…", None, 0, len(paths), self)
+        bar = QProgressDialog(tr("Analyse des cartons…"), None, 0, len(paths), self)
         bar.setWindowModality(Qt.WindowModal)
         bar.setMinimumDuration(0)
 
@@ -711,12 +731,12 @@ class Window(QMainWindow):
                 if cid not in before and pair not in flagged:
                     flagged.add(pair)
                     card = self.store.card(cid)
-                    messages.append(f"Photo de {report.when(card['prise'], '%H:%M')} : "
-                                    f"{doublons.describe(self.store, hit)}.")
+                    messages.append(tr("Photo de {time} : {what}.", time=report.when(card["prise"], "%H:%M"),
+                                       what=doublons.describe(self.store, hit)))
         self.reload_sessions(sid)
         self.tabs.setCurrentIndex(0)
         if messages:
-            QMessageBox.information(self, "Import", "\n".join(messages))
+            QMessageBox.information(self, tr("Import"), "\n".join(messages))
 
     def refresh_views(self):
         tab = self.tabs.currentIndex()
@@ -735,10 +755,10 @@ class Window(QMainWindow):
         rows = [(s, self.store.analyse(s["id"])[0]) for s in reversed(self.store.sessions())]
         rows = [(s, st) for s, st in rows if st]
         labels = [report.when(s["debut"], "%d/%m") for s, _ in rows]
-        charts = [("Moyenne par plomb (carton)", [st["carton"]["moy"] for _, st in rows]),
-                  ("Moyenne par plomb (équivalent ISSF)", [st["issf"]["moy"] for _, st in rows]),
-                  ("Dérive du point moyen (mm)", [st["derive"] for _, st in rows]),
-                  ("Groupement R50 (mm) : plus bas = mieux", [st["r50"] for _, st in rows])]
+        charts = [(tr("Moyenne par plomb (carton)"), [st["carton"]["moy"] for _, st in rows]),
+                  (tr("Moyenne par plomb (équivalent ISSF)"), [st["issf"]["moy"] for _, st in rows]),
+                  (tr("Dérive du point moyen (mm)"), [st["derive"] for _, st in rows]),
+                  (tr("Groupement R50 (mm) : plus bas = mieux"), [st["r50"] for _, st in rows])]
         images = [draw.line_chart(t, labels, v) for t, v in charts]
         out = QImage(900, 240 * len(images), QImage.Format_ARGB32)
         out.fill(QColor("white"))
@@ -751,25 +771,44 @@ class Window(QMainWindow):
     def export_pdf(self):
         if not self.sid:
             return
-        name = f"Compte rendu {report.when(self.store.session(self.sid)['debut'], '%Y-%m-%d')}.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Exporter", name, "PDF (*.pdf)")
+        name = tr("Compte rendu {date}.pdf", date=report.when(self.store.session(self.sid)["debut"], "%Y-%m-%d"))
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), name, "PDF (*.pdf)")
         if path:
             report.export_pdf(self.store, self.sid, path)
 
     def export_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Exporter", "tirs.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), "tirs.csv", "CSV (*.csv)")
         if path:
             self.store.export_csv(path)
 
     def backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Sauvegarder", "stand_sauvegarde.zip", "Zip (*.zip)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Sauvegarder"), "stand_sauvegarde.zip", "Zip (*.zip)")
         if path:
             self.store.backup(path)
+
+
+def start(store, previous=None):
+    """Ouvre la fenêtre dans la langue choisie ; remplace la précédente le cas échéant."""
+    code = i18n.choose(store.root / "reglages.json", QLocale.system().name())
+    QLocale.setDefault(QLocale(i18n.LOCALES[code]))
+    w = Window(store)
+    if previous:
+        w.setGeometry(previous.geometry())
+        w.chosen = previous.chosen
+        if previous.sid:
+            w.reload_sessions(previous.sid)
+            w.reload_cards(previous.cid)
+        w.tabs.setCurrentIndex(previous.tabs.currentIndex())
+    w.show()
+    if previous:
+        previous.hide()
+        previous.deleteLater()
+    QApplication.instance().window = w
+    return w
 
 
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Multipass Target Analyzer")
-    w = Window(Store())
-    w.show()
+    start(Store())
     sys.exit(app.exec())

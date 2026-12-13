@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from .i18n import tr
+
 S = 8.0                    # pixels par mm dans l'image redressée
 CARD = 140.0               # côté du carton (mm)
 N = int(CARD * S)
@@ -40,7 +42,7 @@ def _black_ellipse(gray):
             if best is None or w * h / k ** 2 > 1.05 * best[1][0] * best[1][1]:
                 best = (cx / k, cy / k), (w / k, h / k), ang
     if best is None:
-        raise ValueError("Visuel noir introuvable : photographie le carton de face, en entier.")
+        raise ValueError(tr("Visuel noir introuvable : photographie le carton de face, en entier."))
     return best
 
 
@@ -225,7 +227,7 @@ def fit_quadratic(gray_rect, prior=None):
     Renvoie (coefficients 2x6, erreur avant, erreur après) ; erreurs RMS en mm."""
     pts = _ring_points(gray_rect)
     if len(pts) < 200:
-        raise ValueError("Anneaux trop peu lisibles pour le calibrage.")
+        raise ValueError(tr("Anneaux trop peu lisibles pour le calibrage."))
     a, r0, delta = pts.T
     n = np.column_stack([np.cos(a), np.sin(a)])
     B = _basis(r0 * n[:, 0], r0 * n[:, 1])
@@ -366,8 +368,7 @@ def register(bgr):
         if best["rms"][1] < GOOD_RMS:
             break
     if best is None or best["rms"][1] > MAX_RMS:
-        raise ValueError("Recalage impossible (ombre, reflet, carton coupé ou plié) : "
-                         "reprends la photo sans ombre portée.")
+        raise ValueError(tr("Recalage impossible (ombre, reflet, carton coupé ou plié) : reprends la photo sans ombre portée."))
     H = best["H"]
     cx, cy = _maps(H, best["poly"])
     i = int(C)

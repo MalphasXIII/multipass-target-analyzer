@@ -7,6 +7,8 @@
 Une photo de ton carton devient un score, une dérive, un groupement et une courbe de progression.<br>
 Sur Mac, en local, sans matériel de cible électronique.
 
+Interface en **français**, **English** et **हिन्दी**
+
 **[Installer](#installer-en-3-commandes)** · **[Guide complet](docs/GUIDE.md)** · **[Fonctions comparées](FONCTIONNALITES.md)**
 
 <img src="docs/banniere.jpg" alt="À gauche la photo du carton, à droite le carton redressé avec les impacts repérés et numérotés" width="100%">
@@ -57,6 +59,7 @@ Fausses couleurs, niveaux automatiques, histogramme, zoom.
 
 ## Et aussi
 
+- 🌍 **Trois langues** : français, English, हिन्दी, compte rendu PDF compris
 - 📸 **Détection en quatre passes** croisées, pas un simple seuil de gris
 - 📐 **Correction de l'angle de prise de vue** : pas besoin de photographier bien en face
 - 👯 **Détection des doublons** : deux photos du même carton ne comptent pas double

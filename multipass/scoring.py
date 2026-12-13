@@ -3,6 +3,7 @@ import math
 from statistics import mean, median, pstdev, stdev
 
 from . import vision
+from .i18n import tr
 
 FACES = ("carton", "issf")
 ISSF_R10, ISSF_STEP, ISSF_MOUCHE = 5.75, 8.0, 2.5      # pistolet 10 m, rayons en mm
@@ -38,17 +39,17 @@ def score(x, y, face="carton", caliber=4.5, distance=10.0, side=140.0):
 def clock(x, y):
     """Direction façon cadran : 12 h en haut, 3 h à droite."""
     h = round((math.degrees(math.atan2(x, y)) % 360) / 30) % 12
-    return f"{h or 12} h"
+    return tr("{h} h", h=h or 12)
 
 
 def direction(x, y):
-    v = "haut" if y > 0 else "bas"
-    h = "droite" if x > 0 else "gauche"
+    v = tr("haut" if y > 0 else "bas")
+    h = tr("droite" if x > 0 else "gauche")
     if abs(x) < .4 * abs(y):
         return v
     if abs(y) < .4 * abs(x):
         return h
-    return f"{v} à {h}"
+    return tr("{v} à {h}", v=v, h=h)
 
 
 def stats(shots, caliber=4.5, distance=10.0, side=140.0):
@@ -86,26 +87,26 @@ def advice(st, series):
         return []
     out = []
     if st["n"] < 10:
-        out.append("Moins de 10 impacts : les tendances ne sont pas fiables.")
+        out.append(tr("Moins de 10 impacts : les tendances ne sont pas fiables."))
     if st["significative"] and st["derive"] > 2:
-        out.append(f"Dérive réelle de {st['derive']:.1f} mm vers le {st['direction']} ({st['cadran']}). "
-                   f"Pour recentrer, déplace les impacts de {abs(st['mx']):.0f} mm vers la "
-                   f"{'gauche' if st['mx'] > 0 else 'droite'} et {abs(st['my']):.0f} mm vers le "
-                   f"{'bas' if st['my'] > 0 else 'haut'} (réglage des organes de visée ou de la prise de visée).")
+        out.append(tr("Dérive réelle de {drift:.1f} mm vers le {dir} ({clock}). Pour recentrer, déplace les impacts de "
+                      "{x:.0f} mm vers la {h} et {y:.0f} mm vers le {v} (réglage des organes de visée ou de la prise de visée).",
+                      drift=st["derive"], dir=st["direction"], clock=st["cadran"], x=abs(st["mx"]), y=abs(st["my"]),
+                      h=tr("gauche" if st["mx"] > 0 else "droite"), v=tr("bas" if st["my"] > 0 else "haut")))
     else:
-        out.append("Pas de dérive démontrée : le point moyen reste dans le bruit du groupement. Ne touche pas à la visée.")
+        out.append(tr("Pas de dérive démontrée : le point moyen reste dans le bruit du groupement. Ne touche pas à la visée."))
     gain = st["carton"]["centre_dec"] - st["carton"]["dec"]
-    out.append(f"Groupement recentré : {gain:+.1f} points sur le carton. "
-               + ("Le réglage est le premier levier." if gain > .5 * st["n"] else "Le levier est la dispersion, pas le réglage."))
+    out.append(tr("Groupement recentré : {gain:+.1f} points sur le carton. ", gain=gain)
+               + tr("Le réglage est le premier levier." if gain > .5 * st["n"] else "Le levier est la dispersion, pas le réglage."))
     if st["sy"] > 1.35 * st["sx"]:
-        out.append(f"Dispersion surtout verticale (σ {st['sy']:.1f} mm contre {st['sx']:.1f} mm).")
+        out.append(tr("Dispersion surtout verticale (σ {a:.1f} mm contre {b:.1f} mm).", a=st["sy"], b=st["sx"]))
     elif st["sx"] > 1.35 * st["sy"]:
-        out.append(f"Dispersion surtout horizontale (σ {st['sx']:.1f} mm contre {st['sy']:.1f} mm).")
+        out.append(tr("Dispersion surtout horizontale (σ {a:.1f} mm contre {b:.1f} mm).", a=st["sx"], b=st["sy"]))
     if len(series) >= 4:
         k = len(series) // 2
         a = mean(s["carton"]["moy"] for s in series[:k])
         b = mean(s["carton"]["moy"] for s in series[-k:])
-        out.append(f"Première moitié de séance : {a:.2f} points par plomb ; dernière moitié : {b:.2f} ({b - a:+.2f}).")
+        out.append(tr("Première moitié de séance : {a:.2f} points par plomb ; dernière moitié : {b:.2f} ({d:+.2f}).", a=a, b=b, d=b - a))
     if st["ecartes"]:
-        out.append(f"{len(st['ecartes'])} impact(s) isolé(s), loin du groupement (lâchers ratés probables).")
+        out.append(tr("{n} impact(s) isolé(s), loin du groupement (lâchers ratés probables).", n=len(st["ecartes"])))
     return out
