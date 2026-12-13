@@ -58,6 +58,12 @@ compte rendu et à l'import ; rien n'est supprimé. Supprimer le carton en trop,
 soit environ 100 Ko par carton. C'est irréversible dans la base : garder les originaux ailleurs si besoin.
 Une nouvelle détection sur un carton archivé est moins fiable.
 
+### Séances
+
+Les photos d'une même journée forment une séance. « Scinder au carton choisi » envoie ce carton et les
+suivants dans une nouvelle séance ; « Fusionner avec la précédente » fait l'inverse. À l'import, une photo
+rejoint la séance du jour la plus proche en heure. Dans « Impacts cumulés », cocher les séances à réunir.
+
 ## Détection multipasse
 
 Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :

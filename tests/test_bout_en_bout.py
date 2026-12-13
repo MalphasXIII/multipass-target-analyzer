@@ -165,6 +165,27 @@ def main():
     assert len(store.shots(first)) == len(SHOTS)
     report.export_pdf(store, window.sid, tmp / "rapport2.pdf")
 
+    # scinder une journée en deux séances, cumuler au choix, refusionner
+    sid = window.sid
+    cards = store.cards(sid)
+    total = len(store.analyse(sid)[2])
+    assert store.split_session(cards[0]["id"]) is None
+    window.reload_cards(cards[1]["id"])
+    window.split_session()
+    new = window.sid
+    assert new != sid and len(store.cards(sid)) == 1 and len(store.cards(new)) == len(cards) - 1
+    window.tabs.setCurrentIndex(2)
+    assert window.selected_sessions() == [new]
+    window.pick({sid, new})
+    assert "2 séance(s)" in window.synth_text.text() and f"{total} plombs" in window.synth_text.text()
+    window.picker.item(0).setCheckState(Qt.Unchecked)
+    assert len(window.selected_sessions()) == 1
+    window.pick(set())
+    assert "Aucun impact" in window.synth_text.text()
+    window.pick(None)
+    assert store.merge_previous(new) == sid and len(store.cards(sid)) == len(cards)
+    window.reload_sessions(sid)
+
     # ombre portée à bord franc sur le visuel : le recalage doit tenir
     shaded = cv2.imread(str(photo))
     shaded[760:, :] = (shaded[760:, :] * .3).astype(np.uint8)

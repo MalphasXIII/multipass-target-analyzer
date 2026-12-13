@@ -130,8 +130,7 @@ class Store:
             try:
                 geom, rect = vision.register(bgr)
                 geom["shape"] = list(bgr.shape[:2])
-                found = self.q("SELECT id, cote, calibre FROM session WHERE substr(debut,1,10)=?",
-                               taken.strftime("%Y-%m-%d"))
+                found = self.sessions_near(taken)
                 cote, calibre = (found[0]["cote"], found[0]["calibre"]) if found else (side, 4.5)
                 shots = detection.detect(rect, calibre * vision.CARD / cote, vision.valid_area(bgr.shape, geom))
             except Exception as e:
@@ -153,6 +152,50 @@ class Store:
     def _insert(self, cid, shots):
         self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux,confiance) VALUES(?,?,?,?,?)",
                             [(cid, x, y, int(p < detection.SURE), p) for x, y, p in shots])
+
+    def sessions_near(self, taken):
+        """Séances du même jour, la plus proche en heure d'abord (une journée peut en compter plusieurs)."""
+        stamp = taken.isoformat(timespec="seconds")
+        return self.q("""SELECT s.id, s.cote, s.calibre FROM session s LEFT JOIN carton c ON c.session_id=s.id
+                         WHERE substr(s.debut,1,10)=? GROUP BY s.id
+                         ORDER BY min(abs(julianday(c.prise) - julianday(?)))""", stamp[:10], stamp)
+
+    def _redate(self, sid):
+        self.db.execute("UPDATE session SET debut=coalesce((SELECT min(prise) FROM carton WHERE session_id=?), debut) "
+                        "WHERE id=?", (sid, sid))
+
+    def split_session(self, cid):
+        """Ce carton et les suivants partent dans une nouvelle séance. Renvoie son id, ou None."""
+        sid = self.card(cid)["session_id"]
+        ids = [c["id"] for c in self.cards(sid)]
+        moved = ids[ids.index(cid):]
+        if len(moved) == len(ids):                      # rien ne resterait derrière
+            return None
+        with self.db:
+            new = self.db.execute(
+                "INSERT INTO session(debut,titre,arme,plomb,cote,distance,calibre,notes) "
+                "SELECT debut,titre,arme,plomb,cote,distance,calibre,notes FROM session WHERE id=?", (sid,)).lastrowid
+            self.db.executemany("UPDATE carton SET session_id=? WHERE id=?", [(new, i) for i in moved])
+            self._redate(sid)
+            self._redate(new)
+        return new
+
+    def previous_same_day(self, sid):
+        s = self.session(sid)
+        rows = self.q("SELECT id FROM session WHERE substr(debut,1,10)=? AND (debut<? OR (debut=? AND id<?)) "
+                      "ORDER BY debut DESC, id DESC", s["debut"][:10], s["debut"], s["debut"], sid)
+        return rows[0]["id"] if rows else None
+
+    def merge_previous(self, sid):
+        """Rattache la séance à la précédente du même jour. Renvoie l'id conservé, ou None."""
+        target = self.previous_same_day(sid)
+        if target is None:
+            return None
+        with self.db:
+            self.db.execute("UPDATE carton SET session_id=? WHERE session_id=?", (target, sid))
+            self.db.execute("DELETE FROM session WHERE id=?", (sid,))
+            self._redate(target)
+        return target
 
     def sessions(self):
         return self.q("SELECT * FROM session ORDER BY debut DESC")

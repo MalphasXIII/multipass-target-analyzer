@@ -220,6 +220,7 @@ class Window(QMainWindow):
         super().__init__()
         self.store, self.sid, self.cid = store, None, None
         self.twins = {}
+        self.chosen = None                  # séances cumulées : None = la courante
         self.setWindowTitle("Multipass Target Analyzer")
         self.resize(1400, 880)
 
@@ -237,6 +238,9 @@ class Window(QMainWindow):
         self.sessions = QListWidget()
         self.sessions.currentItemChanged.connect(lambda it, _: it and self.open_session(it.data(Qt.UserRole)))
         lv.addWidget(self.sessions, 1)
+        b = self.button(lv, "Scinder au carton choisi", self.split_session)
+        b.setToolTip("Le carton sélectionné et les suivants forment une nouvelle séance")
+        self.button(lv, "Fusionner avec la précédente", self.merge_session)
         self.button(lv, "Supprimer la séance", self.delete_session)
         self.button(lv, "Exporter tout en CSV…", self.export_csv)
         self.button(lv, "Sauvegarder la base…", self.backup)
@@ -390,21 +394,103 @@ class Window(QMainWindow):
 
     def synth_tab(self):
         w = QWidget()
-        v = QVBoxLayout(w)
-        h = QHBoxLayout()
+        h = QHBoxLayout(w)
+        side = QVBoxLayout()
+        side.addWidget(QLabel("Séances cumulées"))
+        self.picker = QListWidget()
+        self.picker.itemChanged.connect(lambda _: self.picked())
+        side.addWidget(self.picker, 1)
+        for text, choose in (("Toutes", lambda: {s["id"] for s in self.store.sessions()}),
+                             ("Aucune", set), ("Séance courante", lambda: None)):
+            self.button(side, text, lambda c=choose: self.pick(c()))
+        box = QWidget()
+        box.setLayout(side)
+        box.setFixedWidth(230)
+        h.addWidget(box)
+        v = QVBoxLayout()
+        options = QHBoxLayout()
         self.heat = QCheckBox("Carte de chaleur")
         self.issf = QCheckBox("Sur cible ISSF")
-        self.all = QCheckBox("Toutes les séances")
-        for c in (self.heat, self.issf, self.all):
+        for c in (self.heat, self.issf):
             c.toggled.connect(lambda _: self.refresh_views())
-            h.addWidget(c)
-        h.addStretch()
-        v.addLayout(h)
+            options.addWidget(c)
+        options.addStretch()
+        v.addLayout(options)
         self.synth = QLabel(alignment=Qt.AlignCenter)
         v.addWidget(self.synth, 1)
         self.synth_text = QLabel(alignment=Qt.AlignCenter)
+        self.synth_text.setWordWrap(True)
         v.addWidget(self.synth_text)
+        h.addLayout(v, 1)
         return w
+
+    def pick(self, sids):
+        """None : suivre la séance courante."""
+        self.chosen = sids
+        self.refresh_views()
+
+    def picked(self):
+        self.pick({self.picker.item(i).data(Qt.UserRole) for i in range(self.picker.count())
+                   if self.picker.item(i).checkState() == Qt.Checked})
+
+    def selected_sessions(self):
+        if self.chosen is None:
+            return [self.sid] if self.sid else []
+        return [s["id"] for s in self.store.sessions() if s["id"] in self.chosen]
+
+    def fill_picker(self):
+        sids = set(self.selected_sessions())
+        self.picker.blockSignals(True)
+        self.picker.clear()
+        for s in self.store.sessions():
+            st = self.store.analyse(s["id"])[0]
+            it = QListWidgetItem(report.when(s["debut"]) + (f" · {st['n']} pl." if st else ""))
+            it.setData(Qt.UserRole, s["id"])
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if s["id"] in sids else Qt.Unchecked)
+            self.picker.addItem(it)
+        self.picker.blockSignals(False)
+
+    def show_cumulated(self):
+        self.fill_picker()
+        picked = [(self.store.session(sid), *self.store.analyse(sid)[::2]) for sid in self.selected_sessions()]
+        picked = [(s, st, shots) for s, st, shots in picked if st]
+        shots = [p for _, _, pts in picked for p in pts]
+        first = picked[0][0] if picked else None
+        cote = first["cote"] if first else 140
+        st = scoring.stats(shots, first["calibre"], first["distance"], cote) if shots else None
+        img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote)
+        size = max(300, min(self.tabs.width() - 260, self.tabs.height() - 130))
+        self.synth.setPixmap(QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        if not st:
+            self.synth_text.setText("Aucun impact : coche au moins une séance.")
+            return
+        # chaque séance est notée avec ses propres réglages, puis on moyenne par plomb
+        mean = {face: sum(x[face]["moy"] * x["n"] for _, x, _ in picked) / st["n"] for face in scoring.FACES}
+        text = (f"{len(picked)} séance(s) · {st['n']} plombs · moyenne {mean['carton']:.2f} "
+                f"(ISSF {mean['issf']:.2f}) · dérive {st['derive']:.1f} mm à {st['cadran']} · R50 {st['r50']:.1f} mm")
+        if len({(s["distance"], s["cote"]) for s, _, _ in picked}) > 1:
+            text += "<br><span style='color:#d97706'>Distances ou cartons différents : groupement peu comparable.</span>"
+        self.synth_text.setText(text)
+
+    def split_session(self):
+        if not self.cid:
+            return
+        new = self.store.split_session(self.cid)
+        if new is None:
+            QMessageBox.information(self, "Scinder", "Choisis le premier carton de la seconde séance "
+                                                     "(pas le premier de la liste).")
+            return
+        self.reload_sessions(new)
+
+    def merge_session(self):
+        if not self.sid:
+            return
+        if self.store.previous_same_day(self.sid) is None:
+            QMessageBox.information(self, "Fusionner", "Pas de séance antérieure le même jour.")
+            return
+        if self.confirm("Rattacher ces cartons à la séance précédente du même jour ?"):
+            self.reload_sessions(self.store.merge_previous(self.sid))
 
     def progress_tab(self):
         area = QScrollArea()
@@ -641,16 +727,7 @@ class Window(QMainWindow):
             else:
                 self.report.clear()
         elif tab == 2:
-            sids = [s["id"] for s in self.store.sessions()] if self.all.isChecked() else [self.sid] if self.sid else []
-            shots = [p for sid in sids for p in self.store.analyse(sid)[2]]
-            s = self.store.session(self.sid) if self.sid else None
-            cote = s["cote"] if s else 140
-            st = scoring.stats(shots, s["calibre"], s["distance"], cote) if shots else None
-            img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote)
-            side = max(300, min(self.tabs.width(), self.tabs.height()) - 110)
-            self.synth.setPixmap(QPixmap.fromImage(img).scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            self.synth_text.setText(f"{st['n']} plombs · dérive {st['derive']:.1f} mm à {st['cadran']} · "
-                                    f"R50 {st['r50']:.1f} mm" if st else "Aucun impact")
+            self.show_cumulated()
         elif tab == 3:
             self.progress.setPixmap(self.progress_image())
 
