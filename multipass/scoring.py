@@ -1,0 +1,111 @@
+"""Notation et statistiques. Coordonnées en mm, x vers la droite, y vers le haut."""
+import math
+from statistics import mean, median, pstdev, stdev
+
+from . import vision
+
+FACES = ("carton", "issf")
+ISSF_R10, ISSF_STEP, ISSF_MOUCHE = 5.75, 8.0, 2.5      # pistolet 10 m, rayons en mm
+
+
+def radius(face, v, side=140.0):
+    """Rayon extérieur de la zone v en mm. Le carton est proportionnel à son côté."""
+    if face == "issf":
+        return ISSF_R10 + (10 - v) * ISSF_STEP
+    return vision.ring_radius(v) * side / vision.CARD
+
+
+def score(x, y, face="carton", caliber=4.5, distance=10.0, side=140.0):
+    """(points entiers, points décimaux, mouche). Le plomb qui touche la ligne compte."""
+    d = math.hypot(x, y)
+    if face == "issf":                       # même angle reporté à 10 m
+        d *= 10.0 / distance
+    p = caliber / 2
+    value = 0
+    for v in range(10, 0, -1):
+        if d <= radius(face, v, side) + p:
+            value = v
+            break
+    mouche = face == "issf" and d <= ISSF_MOUCHE + p
+    if value == 0:
+        return 0, 0.0, False
+    limit = radius(face, value, side) + p
+    width = limit if value == 10 else radius(face, value, side) - radius(face, value + 1, side)
+    dec = value + min(9, int((limit - d) / width * 10 + 1e-9)) / 10
+    return value, dec, mouche
+
+
+def clock(x, y):
+    """Direction façon cadran : 12 h en haut, 3 h à droite."""
+    h = round((math.degrees(math.atan2(x, y)) % 360) / 30) % 12
+    return f"{h or 12} h"
+
+
+def direction(x, y):
+    v = "haut" if y > 0 else "bas"
+    h = "droite" if x > 0 else "gauche"
+    if abs(x) < .4 * abs(y):
+        return v
+    if abs(y) < .4 * abs(x):
+        return h
+    return f"{v} à {h}"
+
+
+def stats(shots, caliber=4.5, distance=10.0, side=140.0):
+    """shots : liste de (x, y)."""
+    n = len(shots)
+    if not n:
+        return None
+    xs, ys = [s[0] for s in shots], [s[1] for s in shots]
+    mx, my = mean(xs), mean(ys)
+    dev = [math.hypot(x - mx, y - my) for x, y in shots]
+    drift = math.hypot(mx, my)
+    r50 = median(dev)
+    spread = max((math.dist(a, b) for i, a in enumerate(shots) for b in shots[i + 1:]), default=0.0)
+    sx, sy = (pstdev(xs), pstdev(ys)) if n > 1 else (0.0, 0.0)
+    # incertitude sur le point moyen : en dessous, la dérive n'est pas démontrée
+    significant = n > 2 and (abs(mx) > 2 * stdev(xs) / math.sqrt(n) or abs(my) > 2 * stdev(ys) / math.sqrt(n))
+    out = {"n": n, "mx": mx, "my": my, "derive": drift, "cadran": clock(mx, my),
+           "direction": direction(mx, my), "significative": significant,
+           "mrad": mean(dev), "r50": r50, "extreme": spread, "sx": sx, "sy": sy,
+           "ecartes": [i for i, d in enumerate(dev) if n > 4 and d > 2.5 * r50]}
+    for face in FACES:
+        sc = [score(x, y, face, caliber, distance, side) for x, y in shots]
+        centred = [score(x - mx, y - my, face, caliber, distance, side) for x, y in shots]
+        out[face] = {"total": sum(s[0] for s in sc), "dec": round(sum(s[1] for s in sc), 1),
+                     "mouches": sum(s[2] for s in sc), "dix": sum(s[0] == 10 for s in sc),
+                     "moy": mean(s[1] for s in sc),
+                     "centre_dec": round(sum(s[1] for s in centred), 1),
+                     "histo": [sum(s[0] == v for s in sc) for v in range(11)]}
+    return out
+
+
+def advice(st, series):
+    """Constats tirés des chiffres. series : liste de stats par carton, dans l'ordre."""
+    if not st:
+        return []
+    out = []
+    if st["n"] < 10:
+        out.append("Moins de 10 impacts : les tendances ne sont pas fiables.")
+    if st["significative"] and st["derive"] > 2:
+        out.append(f"Dérive réelle de {st['derive']:.1f} mm vers le {st['direction']} ({st['cadran']}). "
+                   f"Pour recentrer, déplace les impacts de {abs(st['mx']):.0f} mm vers la "
+                   f"{'gauche' if st['mx'] > 0 else 'droite'} et {abs(st['my']):.0f} mm vers le "
+                   f"{'bas' if st['my'] > 0 else 'haut'} (réglage des organes de visée ou de la prise de visée).")
+    else:
+        out.append("Pas de dérive démontrée : le point moyen reste dans le bruit du groupement. Ne touche pas à la visée.")
+    gain = st["carton"]["centre_dec"] - st["carton"]["dec"]
+    out.append(f"Groupement recentré : {gain:+.1f} points sur le carton. "
+               + ("Le réglage est le premier levier." if gain > .5 * st["n"] else "Le levier est la dispersion, pas le réglage."))
+    if st["sy"] > 1.35 * st["sx"]:
+        out.append(f"Dispersion surtout verticale (σ {st['sy']:.1f} mm contre {st['sx']:.1f} mm).")
+    elif st["sx"] > 1.35 * st["sy"]:
+        out.append(f"Dispersion surtout horizontale (σ {st['sx']:.1f} mm contre {st['sy']:.1f} mm).")
+    if len(series) >= 4:
+        k = len(series) // 2
+        a = mean(s["carton"]["moy"] for s in series[:k])
+        b = mean(s["carton"]["moy"] for s in series[-k:])
+        out.append(f"Première moitié de séance : {a:.2f} points par plomb ; dernière moitié : {b:.2f} ({b - a:+.2f}).")
+    if st["ecartes"]:
+        out.append(f"{len(st['ecartes'])} impact(s) isolé(s), loin du groupement (lâchers ratés probables).")
+    return out

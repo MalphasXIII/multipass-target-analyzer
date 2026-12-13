@@ -1,0 +1,232 @@
+"""Base SQLite et fichiers des séances."""
+import csv
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+from . import scoring, vision
+
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS session(
+  id INTEGER PRIMARY KEY, debut TEXT NOT NULL, titre TEXT DEFAULT '', arme TEXT DEFAULT 'Crosman 1377',
+  plomb TEXT DEFAULT '', cote REAL DEFAULT 140, distance REAL DEFAULT 10, calibre REAL DEFAULT 4.5, notes TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS carton(
+  id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  sha TEXT UNIQUE, photo TEXT, image TEXT, geom TEXT, prise TEXT, source_date TEXT,
+  attendus INTEGER DEFAULT 10, essai INTEGER DEFAULT 0, valide INTEGER DEFAULT 0, note TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS impact(
+  id INTEGER PRIMARY KEY, carton_id INTEGER NOT NULL REFERENCES carton(id) ON DELETE CASCADE,
+  x REAL, y REAL, douteux INTEGER DEFAULT 0);
+"""
+
+
+def dump_geom(g):
+    return json.dumps({k: np.asarray(v).tolist() for k, v in g.items()})
+
+
+def load_geom(text):
+    g = json.loads(text)
+    g["H"], g["poly"] = np.array(g["H"]), np.array(g["poly"])
+    return g
+
+
+def load_photo(path):
+    im = Image.open(path)
+    exif = im.getexif()
+    raw = exif.get_ifd(0x8769).get(36867) or exif.get(306)
+    taken = None
+    if raw:
+        try:
+            taken = datetime.strptime(str(raw)[:19], "%Y:%m:%d %H:%M:%S")
+        except ValueError:
+            pass
+    source = "photo" if taken else "fichier"
+    if not taken:
+        taken = datetime.fromtimestamp(os.path.getmtime(path))
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((3000, 3000))
+    return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR), taken, source
+
+
+class Store:
+    def __init__(self, root=None):
+        self.root = Path(root or os.environ.get("MULTIPASS_HOME") or Path.home() / "Documents" / "MultipassTargetAnalyzer")
+        (self.root / "images").mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.root / "multipass.db")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript(SCHEMA)
+
+    def q(self, sql, *args):
+        return self.db.execute(sql, args).fetchall()
+
+    def run(self, sql, *args):
+        with self.db:
+            return self.db.execute(sql, args).lastrowid
+
+    def import_photos(self, paths, progress=lambda i, n: None, side=140.0):
+        """Renvoie (id de la dernière séance touchée, messages)."""
+        loaded, messages = [], []
+        for p in paths:
+            try:
+                sha = hashlib.sha1(Path(p).read_bytes()).hexdigest()
+                if self.q("SELECT 1 FROM carton WHERE sha=?", sha):
+                    messages.append(f"{Path(p).name} : déjà importée.")
+                    continue
+                bgr, taken, source = load_photo(p)
+                loaded.append((taken, str(p), sha, bgr, source))
+            except Exception as e:
+                messages.append(f"{Path(p).name} : illisible ({e}).")
+        last = None
+        for i, (taken, p, sha, bgr, source) in enumerate(sorted(loaded, key=lambda t: (t[0], t[1]))):
+            progress(i, len(loaded))
+            try:
+                geom, rect = vision.register(bgr)
+                found = self.q("SELECT id, cote, calibre FROM session WHERE substr(debut,1,10)=?",
+                               taken.strftime("%Y-%m-%d"))
+                cote, calibre = (found[0]["cote"], found[0]["calibre"]) if found else (side, 4.5)
+                shots = vision.detect(rect, calibre * vision.CARD / cote, vision.valid_area(bgr.shape, geom))
+            except Exception as e:
+                messages.append(f"{Path(p).name} : {e}")
+                continue
+            last = found[0]["id"] if found else self.run(
+                "INSERT INTO session(debut,cote) VALUES(?,?)", taken.isoformat(timespec="seconds"), side)
+            photo, image = f"images/{sha[:16]}{Path(p).suffix.lower()}", f"images/{sha[:16]}_redresse.jpg"
+            shutil.copyfile(p, self.root / photo)
+            cv2.imwrite(str(self.root / image), rect, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            with self.db:
+                cid = self.db.execute(
+                    "INSERT INTO carton(session_id,sha,photo,image,geom,prise,source_date) VALUES(?,?,?,?,?,?,?)",
+                    (last, sha, photo, image, dump_geom(geom), taken.isoformat(timespec="seconds"), source)).lastrowid
+                self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux) VALUES(?,?,?,?)",
+                                    [(cid, x, y, d) for x, y, d in shots])
+            self.run("UPDATE session SET debut=(SELECT min(prise) FROM carton WHERE session_id=?) WHERE id=?", last, last)
+        return last, messages
+
+    def sessions(self):
+        return self.q("SELECT * FROM session ORDER BY debut DESC")
+
+    def session(self, sid):
+        return self.q("SELECT * FROM session WHERE id=?", sid)[0]
+
+    def cards(self, sid):
+        return self.q("SELECT * FROM carton WHERE session_id=? ORDER BY prise, id", sid)
+
+    def card(self, cid):
+        return self.q("SELECT * FROM carton WHERE id=?", cid)[0]
+
+    def scale(self, cid):
+        """mm réels par unité du carton redressé."""
+        return self.q("SELECT s.cote FROM session s JOIN carton c ON c.session_id=s.id WHERE c.id=?",
+                      cid)[0][0] / vision.CARD
+
+    def shots(self, cid):
+        k = self.scale(cid)
+        return [{"id": r["id"], "x": r["x"] * k, "y": r["y"] * k, "douteux": r["douteux"]}
+                for r in self.q("SELECT * FROM impact WHERE carton_id=? ORDER BY id", cid)]
+
+    def add_shot(self, cid, x, y):
+        k = self.scale(cid)
+        return self.run("INSERT INTO impact(carton_id,x,y) VALUES(?,?,?)", cid, x / k, y / k)
+
+    def move_shot(self, cid, shot_id, x, y):
+        k = self.scale(cid)
+        self.run("UPDATE impact SET x=?, y=?, douteux=0 WHERE id=?", x / k, y / k, shot_id)
+
+    def delete_shot(self, shot_id):
+        self.run("DELETE FROM impact WHERE id=?", shot_id)
+
+    def snapshot(self, cid):
+        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux FROM impact WHERE carton_id=?", cid)]
+
+    def restore(self, cid, rows):
+        with self.db:
+            self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
+            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux) VALUES(?,?,?,?,?)", rows)
+
+    def set(self, table, rowid, field, value):
+        assert table in ("session", "carton") and field.isidentifier()
+        self.run(f"UPDATE {table} SET {field}=? WHERE id=?", value, rowid)
+
+    def rotate_card(self, cid):
+        """Quart de tour horaire : image, géométrie et impacts."""
+        c = self.card(cid)
+        geom = load_geom(c["geom"])
+        geom["turns"] = (geom["turns"] + 1) % 4
+        img = cv2.imread(str(self.root / c["image"]))
+        cv2.imwrite(str(self.root / c["image"]), cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE))
+        with self.db:
+            self.db.execute("UPDATE carton SET geom=? WHERE id=?", (dump_geom(geom), cid))
+            self.db.execute("UPDATE impact SET x=y, y=-x WHERE carton_id=?", (cid,))
+
+    def redetect(self, cid):
+        c = self.card(cid)
+        s = self.session(c["session_id"])
+        rect = cv2.imread(str(self.root / c["image"]))
+        bgr = load_photo(self.root / c["photo"])[0]
+        shots = vision.detect(rect, s["calibre"] * vision.CARD / s["cote"],
+                              vision.valid_area(bgr.shape, load_geom(c["geom"])))
+        with self.db:
+            self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
+            self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux) VALUES(?,?,?,?)",
+                                [(cid, x, y, d) for x, y, d in shots])
+            self.db.execute("UPDATE carton SET valide=0 WHERE id=?", (cid,))
+
+    def delete_session(self, sid):
+        files = [f for c in self.cards(sid) for f in (c["photo"], c["image"])]
+        self.run("DELETE FROM session WHERE id=?", sid)
+        for f in files:
+            (self.root / f).unlink(missing_ok=True)
+
+    def delete_card(self, cid):
+        c = self.card(cid)
+        self.run("DELETE FROM carton WHERE id=?", cid)
+        for f in (c["photo"], c["image"]):
+            (self.root / f).unlink(missing_ok=True)
+
+    def analyse(self, sid):
+        """Statistiques de la séance (hors cartons d'essai)."""
+        s = self.session(sid)
+        series, shots = [], []
+        for c in self.cards(sid):
+            pts = [(r["x"], r["y"]) for r in self.shots(c["id"])]
+            if c["essai"] or not pts:
+                continue
+            st = scoring.stats(pts, s["calibre"], s["distance"], s["cote"])
+            st["carton_id"], st["prise"], st["points"] = c["id"], c["prise"], pts
+            series.append(st)
+            shots += pts
+        return scoring.stats(shots, s["calibre"], s["distance"], s["cote"]), series, shots
+
+    def export_csv(self, path):
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["seance", "carton", "prise", "essai", "x_mm", "y_mm", "points", "decimal", "points_issf", "decimal_issf"])
+            for s in self.sessions():
+                for c in self.cards(s["id"]):
+                    for r in self.shots(c["id"]):
+                        a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
+                        b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
+                        w.writerow([s["id"], c["id"], c["prise"], c["essai"], f"{r['x']:.2f}", f"{r['y']:.2f}", a[0], a[1], b[0], b[1]])
+
+    def backup(self, path):
+        self.db.commit()
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in self.root.rglob("*"):
+                if f.is_file() and f.resolve() != Path(path).resolve():
+                    z.write(f, f.relative_to(self.root))
