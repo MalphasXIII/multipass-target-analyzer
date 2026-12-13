@@ -33,6 +33,18 @@ Sans git : « Code > Download ZIP » sur GitHub, décompresser, puis `bash lance
 
 « Contrôler le calibrage » superpose les anneaux théoriques et le centre à la photo redressée.
 
+### Voir l'image
+
+Ces réglages ne changent que l'affichage, jamais la photo enregistrée ni la détection.
+
+| Réglage | Comment |
+|---|---|
+| Zoom | boutons `Zoom −` / `Zoom +` / `Ajuster` (touches `-`, `+`, `0`), molette ou pincement |
+| Se déplacer | glisser le fond de l'image (ou bouton du milieu) |
+| Rendu | Couleurs, Gris, Négatif, Fausses couleurs |
+| Niveaux auto | étire l'histogramme : noir à 0, blanc à 255 |
+| Histogramme | glisser les curseurs noir, neutre et blanc |
+
 ## Détection multipasse
 
 Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :

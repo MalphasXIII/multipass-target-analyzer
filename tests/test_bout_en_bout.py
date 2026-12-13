@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from multipass import detection, report, scoring, vision
+from multipass import adjust, detection, report, scoring, vision
 
 SHOTS = [(0, 3), (12, 14), (-18, 6), (8, -25), (-35, -20), (30, 33), (-9, -11), (22, -4)]   # mm, y vers le haut
 
@@ -87,6 +87,26 @@ def main():
     canvas.undo()
     assert len(store.shots(window.cid)) == n + 1
     canvas.undo()
+
+    # réglages d'affichage : ils changent l'image montrée, pas les données
+    table = adjust.lut(30, 100, 200)
+    assert table[30] == 0 and table[200] == 255 and abs(int(table[100]) - 128) <= 1
+    shots_before, shown = store.shots(window.cid), canvas.pix.toImage()
+    window.auto_levels()
+    black, _, white = window.histogram.levels
+    assert black > 0 and white < 255
+    for name in adjust.RENDERS:
+        window.render.setCurrentText(name)
+        app.processEvents()
+    assert canvas.pix.toImage() != shown and store.shots(window.cid) == shots_before
+    canvas.zoom_by(3)
+    start = (canvas.offset.x(), canvas.offset.y())
+    QTest.mousePress(canvas, Qt.MiddleButton, pos=canvas.rect().center())
+    QTest.mouseMove(canvas, canvas.rect().center() + canvas.rect().center() / 4)
+    QTest.mouseRelease(canvas, Qt.MiddleButton, pos=canvas.rect().center() + canvas.rect().center() / 4)
+    assert canvas.zoom == 3 and (canvas.offset.x(), canvas.offset.y()) != start
+    window.reset_display()
+    assert canvas.zoom == 1 and canvas.pix.toImage() == shown
 
     # le côté du carton met tout à l'échelle
     before = store.shots(window.cid)[0]["x"]

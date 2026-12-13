@@ -4,35 +4,56 @@ import math
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+import cv2
+import numpy as np
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from . import draw, report, scoring, vision
+from . import adjust, draw, report, scoring, vision
 from .store import Store
 
 
 class Canvas(QWidget):
     """Carton affiché, avec trois modes : déplacer, ajouter, retirer."""
     changed = Signal()
+    loaded = Signal(object)                 # image d'origine, pour l'histogramme
+    MAX_ZOOM = 12.0
 
     def __init__(self, store):
         super().__init__()
         self.store, self.card, self.pix, self.drag, self.selected = store, None, None, None, None
         self.zoom, self.offset, self.marks, self.rings, self.caliber = 1.0, QPointF(), True, False, 4.5
         self.mode, self.history = "move", {}
-        self.setMinimumSize(520, 520)
+        self.base, self.levels, self.render, self.pan = None, adjust.DEFAULT, adjust.RENDERS[0], None
+        self.setMinimumSize(440, 440)
         self.setFocusPolicy(Qt.StrongFocus)
 
     def show_card(self, card, caliber=4.5):
         if not card or not self.card or card["id"] != self.card["id"]:
             self.zoom, self.offset, self.selected = 1.0, QPointF(), None
         self.card, self.caliber = card, caliber
-        self.pix = QPixmap.fromImage(QImage(str(self.store.root / card["image"]))) if card else None
+        bgr = cv2.imread(str(self.store.root / card["image"])) if card else None
+        self.base = None if bgr is None else cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        self.loaded.emit(self.base)
+        self.refresh_pixmap()
+
+    def refresh_pixmap(self):
+        if self.base is None:
+            self.pix = None
+        else:
+            img = np.ascontiguousarray(adjust.apply(self.base, self.levels, self.render))
+            h, w = img.shape[:2]
+            self.pix = QPixmap.fromImage(QImage(img.data, w, h, 3 * w, QImage.Format_RGB888).copy())
         self.update()
+
+    def set_display(self, levels=None, render=None):
+        self.levels = tuple(levels) if levels else self.levels
+        self.render = render or self.render
+        self.refresh_pixmap()
 
     def frame(self):
         k = min(self.width(), self.height()) / vision.N * self.zoom
@@ -109,9 +130,14 @@ class Canvas(QWidget):
         self.edited()
 
     def mousePressEvent(self, ev):
-        if not self.card or not self.marks:
+        if not self.card:
             return
         self.setFocus()
+        if ev.button() == Qt.MiddleButton or (not self.marks and ev.button() == Qt.LeftButton):
+            self.pan = ev.position()
+            return
+        if not self.marks:
+            return
         hit = self.nearest(ev.position())
         if ev.button() == Qt.RightButton or (ev.button() == Qt.LeftButton and self.mode == "del"):
             if hit:
@@ -126,14 +152,22 @@ class Canvas(QWidget):
                 if hit:
                     self.remember()
                     self.drag = hit
+                else:
+                    self.pan = ev.position()         # glisser dans le vide : déplacer la vue
                 self.update()
 
     def mouseMoveEvent(self, ev):
-        if self.drag:
+        if self.pan is not None:
+            if self.zoom > 1:
+                self.offset += ev.position() - self.pan
+                self.update()
+            self.pan = ev.position()
+        elif self.drag:
             self.store.move_shot(self.card["id"], self.drag, *self.to_mm(ev.position()))
             self.update()
 
     def mouseReleaseEvent(self, _):
+        self.pan = None
         if self.drag:
             self.drag = None
             self.edited()
@@ -154,18 +188,31 @@ class Canvas(QWidget):
         else:
             super().keyPressEvent(ev)
 
-    def wheelEvent(self, ev):
-        o, k = self.frame()
-        pos = ev.position()
-        new = min(6.0, max(1.0, self.zoom * 1.0015 ** ev.angleDelta().y()))
-        ratio = new / self.zoom
-        target = pos - (pos - o) * ratio
+    def zoom_by(self, factor, pos=None):
+        """Zoom en gardant fixe le point visé (le centre de la vue par défaut)."""
+        o, _ = self.frame()
+        pos = pos if pos is not None else QPointF(self.width() / 2, self.height() / 2)
+        new = min(self.MAX_ZOOM, max(1.0, self.zoom * factor))
+        target = pos - (pos - o) * (new / self.zoom)
         self.zoom = new
         o2, _ = self.frame()
         self.offset += target - o2
         if new == 1.0:
             self.offset = QPointF()
         self.update()
+
+    def fit(self):
+        self.zoom, self.offset = 1.0, QPointF()
+        self.update()
+
+    def wheelEvent(self, ev):
+        self.zoom_by(1.0015 ** ev.angleDelta().y(), ev.position())
+
+    def event(self, ev):
+        if ev.type() == QEvent.NativeGesture and ev.gestureType() == Qt.ZoomNativeGesture:   # pincer (trackpad)
+            self.zoom_by(1 + ev.value(), ev.position())
+            return True
+        return super().event(ev)
 
 
 class Window(QMainWindow):
@@ -221,7 +268,7 @@ class Window(QMainWindow):
         h.addWidget(self.cards)
         self.canvas = Canvas(self.store)
         self.canvas.changed.connect(self.card_changed)
-        h.addWidget(self.canvas, 1)
+        h.addLayout(self.view_column(), 1)
 
         side = QWidget()
         v = QVBoxLayout(side)
@@ -270,7 +317,7 @@ class Window(QMainWindow):
         self.button(v, "Relancer la détection", self.redetect)
         self.button(v, "Voir la photo d'origine", self.original)
         self.button(v, "Supprimer ce carton", self.delete_card)
-        help_ = QLabel("Clic droit : retirer · Molette : zoom\nImpact sélectionné : flèches (0,1 mm), "
+        help_ = QLabel("Clic droit : retirer\nZoom : molette, pincement ou + / − · glisser le fond pour se déplacer\nImpact sélectionné : flèches (0,1 mm), "
                        "Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection")
         help_.setWordWrap(True)
         help_.setStyleSheet("color: gray")
@@ -278,6 +325,40 @@ class Window(QMainWindow):
         side.setFixedWidth(310)
         h.addWidget(side)
         return w
+
+    def view_column(self):
+        """Barre d'image, carton et histogramme."""
+        column = QVBoxLayout()
+        bar = QHBoxLayout()
+        for text, slot, keys, tip in (("Zoom −", lambda: self.canvas.zoom_by(1 / 1.5), "-", "Touche -"),
+                                      ("Zoom +", lambda: self.canvas.zoom_by(1.5), "+", "Touche +"),
+                                      ("Ajuster", self.canvas.fit, "0", "Image entière (touche 0)")):
+            b = self.button(bar, text, slot)
+            b.setToolTip(tip)
+            QShortcut(QKeySequence(keys), self, slot)
+        bar.addStretch(1)
+        self.render = QComboBox()
+        self.render.addItems(adjust.RENDERS)
+        self.render.currentTextChanged.connect(lambda t: self.canvas.set_display(render=t))
+        bar.addWidget(self.render)
+        self.histogram = adjust.Histogram()
+        self.button(bar, "Niveaux auto", self.auto_levels)
+        self.button(bar, "Réinitialiser", self.reset_display)
+        self.histogram.changed.connect(lambda: self.canvas.set_display(levels=self.histogram.levels))
+        self.canvas.loaded.connect(self.histogram.set_image)
+        column.addLayout(bar)
+        column.addWidget(self.canvas, 1)
+        column.addWidget(self.histogram)
+        return column
+
+    def auto_levels(self):
+        if self.canvas.base is not None:
+            self.histogram.set_levels(*adjust.auto_levels(self.canvas.base))
+
+    def reset_display(self):
+        self.render.setCurrentIndex(0)
+        self.histogram.set_levels(*adjust.DEFAULT)
+        self.canvas.fit()
 
     def report_tab(self):
         w = QWidget()
