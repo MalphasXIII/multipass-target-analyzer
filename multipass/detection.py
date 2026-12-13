@@ -135,17 +135,20 @@ def _ring(radius_mm, width_mm=.8):
     return k / k.sum()
 
 
-def _peaks(resp, threshold, separation_mm=2.2):
+def _peaks(resp, threshold, separation_mm=2.2, limit=400):
+    """Maxima locaux : un seul par plateau, et jamais plus de `limit`."""
     top = cv2.dilate(resp, _ell(int(separation_mm * S) | 1))
-    ys, xs = np.nonzero((resp >= top - 1e-6) & (resp > threshold))
+    flat = ((resp >= top - 1e-6) & (resp > threshold)).astype(np.uint8)
+    n, _, _, centres = cv2.connectedComponentsWithStats(flat)
     out = []
-    for y, x in zip(ys, xs):
+    for cx, cy in centres[1:n]:
+        x, y = int(round(cx)), int(round(cy))
         if 3 <= x < N - 3 and 3 <= y < N - 3:
             win = resp[y - 3:y + 4, x - 3:x + 4] - resp[y - 3:y + 4, x - 3:x + 4].min()
             t = win.sum()
             dx, dy = ((win.sum(0) @ np.arange(-3, 4)) / t, (win.sum(1) @ np.arange(-3, 4)) / t) if t > 0 else (0, 0)
             out.append((x + dx, y + dy, float(resp[y, x])))
-    return out
+    return sorted(out, key=lambda p: -p[2])[:limit]
 
 
 def candidates(rect, caliber=4.5, valid=None):

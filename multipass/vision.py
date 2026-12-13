@@ -25,7 +25,27 @@ def digit_radius(d):
 
 
 def _black_ellipse(gray):
-    """Le visuel noir : plus grande tache sombre à peu près ronde."""
+    """Le visuel noir, cherché sur une copie réduite.
+
+    En pleine résolution son contour est dentelé (anneaux, chiffres, trous) et le test
+    de forme le rejette. Plusieurs tailles sont essayées avant d'abandonner."""
+    best = None
+    for side in (1600, 1200, 900):
+        k = min(1.0, side / max(gray.shape))
+        small = cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else gray
+        found = _ellipse_at(small)
+        if found:
+            (cx, cy), (w, h), ang = found
+            # le plus grand trouvé : un anneau blanc peut isoler le disque intérieur
+            if best is None or w * h / k ** 2 > 1.05 * best[1][0] * best[1][1]:
+                best = (cx / k, cy / k), (w / k, h / k), ang
+    if best is None:
+        raise ValueError("Visuel noir introuvable : photographie le carton de face, en entier.")
+    return best
+
+
+def _ellipse_at(gray):
+    """Plus grande tache sombre à peu près ronde, ou None."""
     best = None
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
     otsu = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[0]
@@ -38,16 +58,18 @@ def _black_ellipse(gray):
             a = cv2.contourArea(hull)
             if a < 0.02 * gray.size or len(hull) < 5:
                 continue
-            (cx, cy), (w, h), ang = cv2.fitEllipse(c)
+            outline = cv2.drawContours(np.zeros_like(m), [hull], 0, 255, -1)
+            edge = max(cv2.findContours(outline, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)
+            (cx, cy), (w, h), ang = cv2.fitEllipse(edge)
             if min(w, h) / max(w, h) < 0.75:
                 continue
             fill = a / (np.pi * w * h / 4)
-            solid = cv2.countNonZero(cv2.bitwise_and(m, cv2.drawContours(np.zeros_like(m), [hull], 0, 255, -1))) / a
+            solid = cv2.countNonZero(cv2.bitwise_and(m, outline)) / a
             if 0.93 < fill < 1.07 and solid > 0.7 and (best is None or a > best[0]):
                 best = (a, (cx, cy), (w, h), ang)
         if best:
             return best[1:]
-    raise ValueError("Visuel noir introuvable : photographie le carton de face, en entier.")
+    return None
 
 
 def _ellipse_h(ell):
