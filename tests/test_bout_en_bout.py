@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from multipass import report, scoring, vision
+from multipass import detection, report, scoring, vision
 
 SHOTS = [(0, 3), (12, 14), (-18, 6), (8, -25), (-35, -20), (30, 33), (-9, -11), (22, -4)]   # mm, y vers le haut
 
@@ -50,6 +50,10 @@ def main():
 
     photo = tmp / "carton.png"
     synthetic_photo(photo)
+    # la sélection n'invente rien sous le plancher et ne dépasse pas le nombre de plombs
+    fake = [(.9, 0, 0), (.85, 1, 0), (.3, 20, 0), (.05, 40, 0)]
+    assert [p for _, _, p in detection.select(fake, 10)] == [.9, .3]
+    assert [p for _, _, p in detection.select(fake, 1)] == [.9]
     store = Store()
     window = Window(store)
     window.show()
@@ -60,6 +64,9 @@ def main():
     errors = [min(np.hypot(x - a, y - b) for a, b in found) for x, y in SHOTS]
     print(f"{len(found)} impacts trouvés sur {len(SHOTS)}, erreur max {max(errors):.2f} mm")
     assert len(found) == len(SHOTS) and max(errors) < 0.8
+    conf = [r["confiance"] for r in store.shots(window.cid)]
+    print("confiance :", " ".join(f"{c:.0%}" for c in conf))
+    assert all(0 < c <= 1 for c in conf)
 
     canvas, n = window.canvas, len(found)
     canvas.mode = "add"

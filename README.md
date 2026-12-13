@@ -33,10 +33,35 @@ Sans git : « Code > Download ZIP » sur GitHub, décompresser, puis `bash lance
 
 « Contrôler le calibrage » superpose les anneaux théoriques et le centre à la photo redressée.
 
+## Détection multipasse
+
+Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :
+
+| Passe | Ce qu'elle cherche |
+|---|---|
+| fond | écart à la médiane des pixels situés à la même distance du centre |
+| modèle | différence avec un carton vierge de référence (`multipass/reference.png`) |
+| matière | teintes qui ne sont ni du papier ni de l'encre (trous gris, noirs profonds) |
+| contour | arcs de cercle au diamètre du plomb, absents de l'impression |
+
+Les propositions proches sont regroupées. Un modèle logistique (`multipass/modele.json`) note chaque
+groupe à partir de l'accord entre passes, de la forme et du bord du trou : c'est la **confiance**.
+Le centre retenu est la moyenne des positions des passes, pondérée par leur réponse.
+
+- confiance ≥ 50 % : impact retenu ;
+- 12 à 50 % : retenu seulement pour compléter le nombre de « Plombs tirés », affiché en orange ;
+- sous 12 % : écarté. Mieux vaut un impact manquant qu'un impact inventé.
+
+Mesure sur neuf cartons réels (87 impacts repérés à l'œil, chaque carton noté par un modèle entraîné
+sur les huit autres) : **82 trouvés, 5 oubliés, 3 inventés**, erreur de position médiane 0,3 mm.
+Confiance ≥ 80 % : 71 détections justes sur 72. L'ancienne détection à une passe : 72 / 15 / 11.
+Ces chiffres sont un peu optimistes : les réglages et le carton de référence viennent des mêmes
+photos, d'un seul modèle de carton. Sur d'autres cartons ou un autre éclairage, attendre moins bien.
+
 ## Calibrage
 
 1. Le visuel noir (ellipse) donne une première position et l'échelle apparente.
-2. Une homographie corrige la perspective.
+2. Une homographie corrige la perspective ; les chiffres imprimés fixent la rotation.
 3. Les lignes des anneaux sont relevées tous les 2°, avec une position sous-pixel par
    **interpolation quadratique** (sommet de la parabole).
 4. Un **polynôme de degré 2** en x et y, pour chaque axe, est ajusté par moindres carrés robustes :
@@ -66,7 +91,8 @@ Comparaison avec les logiciels de stand : [FONCTIONNALITES.md](FONCTIONNALITES.m
 
 ## Limites
 
-- La détection se trompe sur les trous fusionnés, les déchirures et certains trous sombres sur le noir.
+- Le détecteur est entraîné sur un carton de 140 mm et des plombs de 4,5 mm.
+- La détection se trompe encore sur les trous fusionnés, les déchirures et certains trous sombres sur le noir.
   La validation à l'œil reste nécessaire.
 - L'ordre des tirs n'est pas déductible d'une photo finale.
 

@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import scoring, vision
+from . import detection, scoring, vision
 
 try:
     from pillow_heif import register_heif_opener
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS carton(
   attendus INTEGER DEFAULT 10, essai INTEGER DEFAULT 0, valide INTEGER DEFAULT 0, note TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS impact(
   id INTEGER PRIMARY KEY, carton_id INTEGER NOT NULL REFERENCES carton(id) ON DELETE CASCADE,
-  x REAL, y REAL, douteux INTEGER DEFAULT 0);
+  x REAL, y REAL, douteux INTEGER DEFAULT 0, confiance REAL);
 """
 
 
@@ -71,6 +71,8 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
+        if "confiance" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
+            self.run("ALTER TABLE impact ADD COLUMN confiance REAL")      # bases antérieures
 
     def q(self, sql, *args):
         return self.db.execute(sql, args).fetchall()
@@ -100,7 +102,7 @@ class Store:
                 found = self.q("SELECT id, cote, calibre FROM session WHERE substr(debut,1,10)=?",
                                taken.strftime("%Y-%m-%d"))
                 cote, calibre = (found[0]["cote"], found[0]["calibre"]) if found else (side, 4.5)
-                shots = vision.detect(rect, calibre * vision.CARD / cote, vision.valid_area(bgr.shape, geom))
+                shots = detection.detect(rect, calibre * vision.CARD / cote, vision.valid_area(bgr.shape, geom))
             except Exception as e:
                 messages.append(f"{Path(p).name} : {e}")
                 continue
@@ -113,10 +115,13 @@ class Store:
                 cid = self.db.execute(
                     "INSERT INTO carton(session_id,sha,photo,image,geom,prise,source_date) VALUES(?,?,?,?,?,?,?)",
                     (last, sha, photo, image, dump_geom(geom), taken.isoformat(timespec="seconds"), source)).lastrowid
-                self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux) VALUES(?,?,?,?)",
-                                    [(cid, x, y, d) for x, y, d in shots])
+                self._insert(cid, shots)
             self.run("UPDATE session SET debut=(SELECT min(prise) FROM carton WHERE session_id=?) WHERE id=?", last, last)
         return last, messages
+
+    def _insert(self, cid, shots):
+        self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux,confiance) VALUES(?,?,?,?,?)",
+                            [(cid, x, y, int(p < detection.SURE), p) for x, y, p in shots])
 
     def sessions(self):
         return self.q("SELECT * FROM session ORDER BY debut DESC")
@@ -137,7 +142,8 @@ class Store:
 
     def shots(self, cid):
         k = self.scale(cid)
-        return [{"id": r["id"], "x": r["x"] * k, "y": r["y"] * k, "douteux": r["douteux"]}
+        return [{"id": r["id"], "x": r["x"] * k, "y": r["y"] * k, "douteux": r["douteux"],
+                 "confiance": r["confiance"]}
                 for r in self.q("SELECT * FROM impact WHERE carton_id=? ORDER BY id", cid)]
 
     def add_shot(self, cid, x, y):
@@ -146,18 +152,18 @@ class Store:
 
     def move_shot(self, cid, shot_id, x, y):
         k = self.scale(cid)
-        self.run("UPDATE impact SET x=?, y=?, douteux=0 WHERE id=?", x / k, y / k, shot_id)
+        self.run("UPDATE impact SET x=?, y=?, douteux=0, confiance=NULL WHERE id=?", x / k, y / k, shot_id)
 
     def delete_shot(self, shot_id):
         self.run("DELETE FROM impact WHERE id=?", shot_id)
 
     def snapshot(self, cid):
-        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux FROM impact WHERE carton_id=?", cid)]
+        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux,confiance FROM impact WHERE carton_id=?", cid)]
 
     def restore(self, cid, rows):
         with self.db:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
-            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux) VALUES(?,?,?,?,?)", rows)
+            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux,confiance) VALUES(?,?,?,?,?,?)", rows)
 
     def set(self, table, rowid, field, value):
         assert table in ("session", "carton") and field.isidentifier()
@@ -179,12 +185,11 @@ class Store:
         s = self.session(c["session_id"])
         rect = cv2.imread(str(self.root / c["image"]))
         bgr = load_photo(self.root / c["photo"])[0]
-        shots = vision.detect(rect, s["calibre"] * vision.CARD / s["cote"],
-                              vision.valid_area(bgr.shape, load_geom(c["geom"])))
+        shots = detection.detect(rect, s["calibre"] * vision.CARD / s["cote"],
+                                 vision.valid_area(bgr.shape, load_geom(c["geom"])), c["attendus"])
         with self.db:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
-            self.db.executemany("INSERT INTO impact(carton_id,x,y,douteux) VALUES(?,?,?,?)",
-                                [(cid, x, y, d) for x, y, d in shots])
+            self._insert(cid, shots)
             self.db.execute("UPDATE carton SET valide=0 WHERE id=?", (cid,))
 
     def delete_session(self, sid):
@@ -216,13 +221,15 @@ class Store:
     def export_csv(self, path):
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["seance", "carton", "prise", "essai", "x_mm", "y_mm", "points", "decimal", "points_issf", "decimal_issf"])
+            w.writerow(["seance", "carton", "prise", "essai", "x_mm", "y_mm", "points", "decimal", "points_issf", "decimal_issf",
+                        "confiance"])
             for s in self.sessions():
                 for c in self.cards(s["id"]):
                     for r in self.shots(c["id"]):
                         a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                         b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
-                        w.writerow([s["id"], c["id"], c["prise"], c["essai"], f"{r['x']:.2f}", f"{r['y']:.2f}", a[0], a[1], b[0], b[1]])
+                        w.writerow([s["id"], c["id"], c["prise"], c["essai"], f"{r['x']:.2f}", f"{r['y']:.2f}", a[0], a[1], b[0], b[1],
+                                    "" if r["confiance"] is None else f"{r['confiance']:.2f}"])
 
     def backup(self, path):
         self.db.commit()

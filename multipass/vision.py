@@ -1,6 +1,4 @@
 """Recalage du carton et détection des impacts."""
-from pathlib import Path
-
 import cv2
 import numpy as np
 
@@ -15,9 +13,6 @@ RADII = tuple(r * CARD for r in RATIOS)      # en unités « carton de 140 mm »
 R1 = RADII[-1]
 STEP = (R1 - RADII[0]) / 9
 BLACK = RADII[3]                             # visuel noir : zones 7 à 10
-MIN_SHARP = 22.0           # netteté minimale du bord d'un trou
-DH = int(3.4 * S)
-ATLAS = Path(__file__).with_name("chiffres.png")
 
 
 def ring_radius(v):
@@ -139,6 +134,37 @@ def _upright_turns(rect):
     return int(np.argmax(scores))
 
 
+def _rotation(rect_gray):
+    """Rotation résiduelle (rad, sens horaire) mesurée sur les chiffres imprimés.
+
+    Les anneaux sont ronds : eux seuls ne disent rien de la rotation."""
+    found = []
+    for d in range(1, 9):
+        r = digit_radius(d)
+        half = np.arctan(5.0 / r)
+        offs = np.linspace(-half, half, 81)
+        rad = np.arange(r - 2.2, r + 2.21, .25)
+        for base in (-np.pi / 2, 0, np.pi / 2, np.pi):
+            a = base + offs
+            mx = (C + np.cos(a)[None, :] * rad[:, None] * S).astype(np.float32)
+            my = (C + np.sin(a)[None, :] * rad[:, None] * S).astype(np.float32)
+            p = cv2.remap(rect_gray, mx, my, cv2.INTER_LINEAR).astype(np.float32)
+            med = np.median(p)
+            ink = np.maximum((p - med if d >= 7 else med - p) - 45, 0)
+            col = ink.sum(0)
+            frac = np.count_nonzero(ink) / ink.size
+            # chiffre absent, percé, ou tache qui déborde de la fenêtre : on ignore
+            if not .03 < frac < .3 or col[:4].sum() + col[-4:].sum() > .03 * col.sum():
+                continue
+            found.append(float((col * offs).sum() / col.sum()))
+    if len(found) < 6:
+        return 0.0
+    found = np.array(found)
+    med = np.median(found)
+    near = found[np.abs(found - med) < np.deg2rad(2.5)]
+    return float(np.mean(near)) if len(near) else float(med)
+
+
 def _basis(x, y):
     """Monômes de degré <= 2, coordonnées réduites."""
     x, y = x / R1, y / R1
@@ -239,12 +265,25 @@ def register(bgr):
     H = _refine(gray, H, tpl)
     k = _upright_turns(cv2.warpPerspective(gray, H, (N, N), borderValue=200))
     H = _rot_h(k) @ H
+    T = np.array([[1, 0, C], [0, 1, C], [0, 0, 1.0]])
+    for _ in range(3):
+        a = -_rotation(cv2.warpPerspective(gray, H, (N, N), borderValue=200))
+        R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        H = T @ R @ np.linalg.inv(T) @ H
     geom = {"H": H, "poly": np.zeros((2, 6)), "turns": 0}
     before = after = None
     for _ in range(3):
         coef, rms0, after = fit_quadratic(warp(gray, geom))
         before = rms0 if before is None else before
         geom["poly"] = geom["poly"] + coef      # corrections petites : composition additive
+    a = _rotation(warp(gray, geom))             # le calibrage ne doit pas avoir fait tourner
+    if abs(a) > np.deg2rad(.3):
+        R = np.array([[np.cos(-a), -np.sin(-a), 0], [np.sin(-a), np.cos(-a), 0], [0, 0, 1]])
+        geom["H"] = H = T @ R @ np.linalg.inv(T) @ H
+        geom["poly"] = np.zeros((2, 6))
+        for _ in range(3):
+            coef, _r, after = fit_quadratic(warp(gray, geom))
+            geom["poly"] = geom["poly"] + coef
     geom["rms"] = (before, after)
     cx, cy = _maps(H, geom["poly"])
     i = int(C)
@@ -277,102 +316,3 @@ def _background(gray):
 def digit_positions(d):
     r = digit_radius(d) * S
     return [(int(C + dx * r), int(C + dy * r)) for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0))]
-
-
-def _stretch(p):
-    lo, hi = np.percentile(p, (4, 96))
-    return np.clip((p - lo) * 255 / max(hi - lo, 1), 0, 255).astype(np.uint8)
-
-
-def _clean_digits(gray, mask):
-    """Autour des chiffres imprimés, on compare à l'exemplaire sans impact."""
-    atlas = cv2.imread(str(ATLAS), cv2.IMREAD_GRAYSCALE)
-    h, m = DH, 8
-    k = np.ones((5, 5), np.uint8)
-    for d in range(1, 9):
-        for i, (x, y) in enumerate(digit_positions(d)):
-            tpl = atlas[(d - 1) * 2 * h: d * 2 * h, i * 2 * h:(i + 1) * 2 * h]
-            area = gray[y - h - m:y + h + m, x - h - m:x + h + m]
-            flat = _stretch(area)
-            res = cv2.matchTemplate(flat, tpl, cv2.TM_CCOEFF_NORMED)
-            _, score, _, (ox, oy) = cv2.minMaxLoc(res)
-            patch = flat[oy:oy + 2 * h, ox:ox + 2 * h]
-            diff = np.maximum(cv2.subtract(patch, cv2.dilate(tpl, k)), cv2.subtract(cv2.erode(tpl, k), patch))
-            if score > .9:                      # chiffre intact
-                diff[:] = 0
-            mask[y - h - m + oy:y + h - m + oy, x - h - m + ox:x + h - m + ox] = np.where(diff > 90, 255, 0)
-    return mask
-
-
-def detect(rect, caliber=4.5, valid=None):
-    """Liste de (x_mm, y_mm, douteux) par rapport au centre ; y vers le haut."""
-    gray = cv2.GaussianBlur(cv2.cvtColor(rect, cv2.COLOR_BGR2GRAY), (5, 5), 0)
-    lo, hi = _background(gray)
-    g, lo, hi = (x.astype(np.float32) for x in (gray, lo, hi))
-    yy, xx = np.ogrid[:N, :N]
-    dist = np.hypot(xx - C, yy - C) / S
-    black = dist < BLACK
-    darker = np.where(black, (g < lo * .5) | ((lo > 100) & (g < lo * .75)), g < lo * .80)
-    # trou gris sur le visuel noir : tache claire et compacte (les lignes blanches sont effacées)
-    flat = cv2.morphologyEx(gray, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
-    spot = cv2.morphologyEx(flat, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (81, 81)))
-    lighter = np.where(dist < BLACK - .8, spot > 17, (g > hi + 45) & (dist > BLACK + .8))
-    mask = (darker | lighter).astype(np.uint8) * 255
-    mask[dist > R1 - 1.2] = 0
-    mask = _clean_digits(gray, mask)
-    if valid is not None:
-        mask[valid == 0] = 0
-
-    def ell(k):
-        return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, ell(3))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, ell(17))
-    cnts = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
-    mask = cv2.drawContours(np.zeros_like(mask), cnts, -1, 255, -1)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, ell(13))
-    filled = np.zeros_like(mask)
-    cv2.drawContours(filled, cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], -1, 255, -1)
-    n, lab, stats, cent = cv2.connectedComponentsWithStats(filled)
-    D = caliber * S
-    grad = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
-    area1 = np.pi * D * D / 4
-    shots = []
-    for i in range(1, n):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area < 0.3 * area1:
-            continue
-        ys, xs = np.nonzero(lab == i)
-        blob = (lab == i).astype(np.uint8)
-        edge = cv2.morphologyEx(blob, cv2.MORPH_GRADIENT, ell(5)) > 0
-        sharp = float(np.percentile(grad[edge], 60))
-        if sharp < MIN_SHARP:          # reflet ou ombre : pas de bord franc
-            continue
-        pts = np.column_stack([xs, ys]).astype(float)
-        mean = pts.mean(0)
-        _, _, vt = np.linalg.svd(pts - mean, full_matrices=False)
-        u = vt[0]
-        t = (pts - mean) @ u
-        s = (pts - mean) @ vt[1]
-        length = np.percentile(t, 99.5) - np.percentile(t, .5)
-        solidity_doubt = area < 0.55 * area1
-        if length < 1.55 * D:
-            found = [(mean, solidity_doubt)]
-        else:
-            ends = []
-            for lo, sign in ((np.percentile(t, .5), 1), (np.percentile(t, 99.5), -1)):
-                centre = lo + sign * D / 2
-                band = np.abs(t - centre) < 4
-                width = np.ptp(s[band]) if band.any() else 0
-                off = s[band].mean() if band.any() else 0
-                ends.append((width, mean + u * centre + vt[1] * off))
-            widths = [e[0] for e in ends]
-            if min(widths) > 0.78 * D:          # deux bouts ronds : deux plombs
-                found = [(e[1], True) for e in ends]
-                if length > 2.7 * D:
-                    found.append((mean, True))
-            else:                               # déchirure : le plomb est au bout large
-                found = [(max(ends, key=lambda e: e[0])[1], True)]
-        for p, doubt in found:
-            shots.append((float((p[0] - C) / S), float((C - p[1]) / S), bool(doubt)))
-    return shots

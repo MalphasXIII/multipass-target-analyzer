@@ -271,7 +271,7 @@ class Window(QMainWindow):
         self.button(v, "Voir la photo d'origine", self.original)
         self.button(v, "Supprimer ce carton", self.delete_card)
         help_ = QLabel("Clic droit : retirer · Molette : zoom\nImpact sélectionné : flèches (0,1 mm), "
-                       "Maj+flèches (1 mm), Suppr\nOrange : à vérifier")
+                       "Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection")
         help_.setWordWrap(True)
         help_.setStyleSheet("color: gray")
         v.addWidget(help_)
@@ -414,7 +414,9 @@ class Window(QMainWindow):
             for i, r in enumerate(rows, 1):
                 a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                 b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
-                lines.append(f"{i}. {a[1]:.1f} · ISSF {b[1]:.1f}")
+                conf = "sans note" if r["confiance"] is None else f"confiance {r['confiance']:.0%}"
+                line = f"{i}. {a[1]:.1f} · ISSF {b[1]:.1f} · {conf}"
+                lines.append(f"<span style='color:#d97706'>{line}</span>" if r["douteux"] else line)
         geom = json.loads(c["geom"])
         lines.append(f"<br>Calibrage degré 2 : {geom['rms'][0]:.2f} → {geom['rms'][1]:.2f} mm"
                      f"<br>Centre sur la photo : {geom['center'][0]:.0f} × {geom['center'][1]:.0f} px")

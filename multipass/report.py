@@ -43,6 +43,12 @@ def build(store, sid, width=680):
     pending = sum(not c["valide"] for c in cards)
     if pending:
         out.append(f"<p style='color:#b45309'><b>Provisoire : {pending} carton(s) non validé(s).</b></p>")
+    marks = [r for c in cards for r in store.shots(c["id"])]
+    auto = [r["confiance"] for r in marks if r["confiance"] is not None]
+    if auto:
+        out.append(f"<p>Détection multipasse : {len(auto)} impact(s) automatique(s), confiance moyenne "
+                   f"{sum(auto) / len(auto):.0%}, {sum(r['douteux'] for r in marks)} à vérifier ; "
+                   f"{len(marks) - len(auto)} sans note (saisie manuelle).</p>")
     if any(c["source_date"] != "photo" for c in cards):
         out.append("<p style='color:#b45309'>Certaines heures viennent de la date du fichier, pas de la prise de vue.</p>")
     if not st:
