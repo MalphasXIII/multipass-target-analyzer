@@ -93,6 +93,10 @@ photos, d'un seul modèle de carton. Sur d'autres cartons ou un autre éclairage
    `d(x,y) = a0 + a1·x + a2·y + a3·x² + a4·x·y + a5·y²`. Il corrige le résidu d'angle et la courbure du carton.
 5. Le **centre** de la cible est l'image de (0,0) par cette transformation.
 
+Si une ombre ou un reflet trompe le visuel noir, les lignes des anneaux prennent le relais. Un calibrage
+à plus de 0,5 mm d'erreur est **refusé** plutôt que noté. Le recalage tient sous une ombre portée, mais
+la détection des impacts, elle, s'y trompe : photographier en lumière uniforme, sans ombre ni reflet.
+
 Toutes les dimensions sont proportionnelles au côté saisi. Modèle de carton pris en charge :
 cercle 1 = 0,940 × côté, visuel noir (zones 7 à 10) = 0,386 × côté. Pour 140 mm : 132 mm et 54 mm.
 À vérifier à la règle ; un autre modèle de carton demande d'adapter `RATIOS` dans `multipass/vision.py`.

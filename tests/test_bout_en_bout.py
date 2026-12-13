@@ -164,6 +164,15 @@ def main():
     store.redetect(first)
     assert len(store.shots(first)) == len(SHOTS)
     report.export_pdf(store, window.sid, tmp / "rapport2.pdf")
+
+    # ombre portée à bord franc sur le visuel : le recalage doit tenir
+    shaded = cv2.imread(str(photo))
+    shaded[760:, :] = (shaded[760:, :] * .3).astype(np.uint8)
+    geom, _ = vision.register(shaded)
+    clean, _ = vision.register(cv2.imread(str(photo)))
+    shift = np.hypot(*np.subtract(geom["center"], clean["center"]))
+    print(f"avec ombre : calibrage {geom['rms'][1]:.2f} mm, centre déplacé de {shift:.1f} px")
+    assert geom["rms"][1] < vision.GOOD_RMS and shift < 6
     print("OK")
 
 

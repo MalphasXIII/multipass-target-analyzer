@@ -276,41 +276,103 @@ def valid_area(shape, geom):
     return cv2.erode(np.ascontiguousarray(np.rot90(m, -geom["turns"] % 4)), np.ones((15, 15), np.uint8))
 
 
-def register(bgr):
-    """Renvoie (géométrie, image redressée).
+def _ring_ellipses(gray):
+    """Repli quand une ombre ou un reflet trompe le visuel noir : les lignes des anneaux.
 
-    1. ellipse du visuel noir, 2. homographie (perspective), 3. correction de degré 2."""
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    H = _ellipse_h(_black_ellipse(gray))
-    tpl = _rings_template()
-    H = _refine(gray, H, tpl)
-    H = _refine(gray, H, tpl)
+    Renvoie des ellipses candidates, ramenées à la taille du visuel noir."""
+    k = min(1.0, 1600 / max(gray.shape))
+    small = cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else gray
+    lines = cv2.adaptiveThreshold(small, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 8)
+    found = []
+    for c in cv2.findContours(lines, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]:
+        area = cv2.contourArea(c)
+        if area < .03 * small.size or len(c) < 100:
+            continue
+        (cx, cy), (w, h), ang = cv2.fitEllipse(c)
+        if min(w, h) / max(w, h) > .7 and .96 < area / (np.pi * w * h / 4) < 1.04:
+            found.append((w * h, (cx, cy), (w, h), ang))
+    if not found:
+        return []
+    # les anneaux partagent le même centre : on garde le groupe le plus fourni
+    near = .025 * max(small.shape)
+    group = max(([f for f in found if np.hypot(f[1][0] - g[1][0], f[1][1] - g[1][1]) < near] for g in found), key=len)
+    _, (cx, cy), (w, h), ang = max(group)
+    out = []
+    for v in (1, 2, 3, 4, 5):           # numéro du plus grand anneau trouvé : inconnu, on essaie
+        f = BLACK / ring_radius(v) / k
+        out.append(((cx / k, cy / k), (w * f, h * f), ang))
+    return out
+
+
+def _fit(gray, ellipse, template):
+    """Perspective, orientation, rotation puis correction de degré 2 à partir d'une ellipse."""
+    H = _ellipse_h(ellipse)
+    H = _refine(gray, H, template)
+    H = _refine(gray, H, template)
     k = _upright_turns(cv2.warpPerspective(gray, H, (N, N), borderValue=200))
     H = _rot_h(k) @ H
     T = np.array([[1, 0, C], [0, 1, C], [0, 0, 1.0]])
-    for _ in range(3):
-        a = -_rotation(cv2.warpPerspective(gray, H, (N, N), borderValue=200))
+
+    def turn(H, a):
         R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-        H = T @ R @ np.linalg.inv(T) @ H
-    geom = {"H": H, "poly": np.zeros((2, 6)), "turns": 0}
-    before = after = None
-    for _ in range(3):
-        coef, rms0, after = fit_quadratic(warp(gray, geom))
-        before = rms0 if before is None else before
-        geom["poly"] = geom["poly"] + coef      # corrections petites : composition additive
-    a = _rotation(warp(gray, geom))             # le calibrage ne doit pas avoir fait tourner
-    if abs(a) > np.deg2rad(.3):
-        R = np.array([[np.cos(-a), -np.sin(-a), 0], [np.sin(-a), np.cos(-a), 0], [0, 0, 1]])
-        geom["H"] = H = T @ R @ np.linalg.inv(T) @ H
+        return T @ R @ np.linalg.inv(T) @ H
+
+    def calibrate(geom):
+        before = after = None
         geom["poly"] = np.zeros((2, 6))
         for _ in range(3):
-            coef, _r, after = fit_quadratic(warp(gray, geom))
-            geom["poly"] = geom["poly"] + coef
-    geom["rms"] = (before, after)
-    cx, cy = _maps(H, geom["poly"])
+            coef, rms0, after = fit_quadratic(warp(gray, geom))
+            before = rms0 if before is None else before
+            geom["poly"] = geom["poly"] + coef      # corrections petites : composition additive
+        return before, after
+
+    for _ in range(3):
+        H = turn(H, -_rotation(cv2.warpPerspective(gray, H, (N, N), borderValue=200)))
+    geom = {"H": H, "turns": 0}
+    geom["rms"] = calibrate(geom)
+    a = _rotation(warp(gray, geom))             # le calibrage ne doit pas avoir fait tourner
+    if abs(a) > np.deg2rad(.3):
+        geom["H"] = turn(geom["H"], -a)
+        geom["rms"] = calibrate(geom)
+    return geom
+
+
+GOOD_RMS, MAX_RMS = .35, .5          # mm : un bon recalage reste autour de 0,1
+
+
+def register(bgr):
+    """Renvoie (géométrie, image redressée).
+
+    1. ellipse du visuel noir (à défaut : des anneaux), 2. homographie (perspective),
+    3. correction de degré 2. Un calibrage trop mauvais est refusé."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    tpl = _rings_template()
+
+    def hypotheses():
+        try:
+            yield _black_ellipse(gray)
+        except ValueError:
+            pass
+        yield from _ring_ellipses(gray)
+
+    best = None
+    for ellipse in hypotheses():
+        try:
+            geom = _fit(gray, ellipse, tpl)
+        except (ValueError, cv2.error, np.linalg.LinAlgError):
+            continue
+        if best is None or geom["rms"][1] < best["rms"][1]:
+            best = geom
+        if best["rms"][1] < GOOD_RMS:
+            break
+    if best is None or best["rms"][1] > MAX_RMS:
+        raise ValueError("Recalage impossible (ombre, reflet, carton coupé ou plié) : "
+                         "reprends la photo sans ombre portée.")
+    H = best["H"]
+    cx, cy = _maps(H, best["poly"])
     i = int(C)
-    geom["center"] = (float(cx[i, i]), float(cy[i, i]))   # centre de la cible sur la photo
-    return geom, warp(bgr, geom)
+    best["center"] = (float(cx[i, i]), float(cy[i, i]))   # centre de la cible sur la photo
+    return best, warp(bgr, best)
 
 
 def _background(gray):
