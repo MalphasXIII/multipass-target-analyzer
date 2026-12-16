@@ -213,14 +213,24 @@ def main():
     assert line["ellipse"]["d1"] > line["ellipse"]["d2"] and abs(line["cercle"]["d"] - 44.5) < .2
     assert scoring.group([(0, 0), (3, 4)], 4.5)["ellipse"] is None
     window.tabs.setCurrentIndex(1)
-    window.report_all(False)
-    assert "Aucun carton" in window.report.toPlainText()
     window.report_all(True)
-    doc = window.report.document()
-    from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QTextDocument
-    assert all(doc.resource(QTextDocument.ImageResource, QUrl(n)) for n in ("banner", "results", "cumul", "histo"))
-    assert doc.size().height() > 1500
+    pages_ = window.report_doc
+    assert pages_ is not None and len(pages_) >= 4 and len(window.report_images) == len(pages_)
+    assert window.report_images[0].width() == 1240 and window.report_images[0].height() == 1754
+    from multipass import controle, pages as pg
+    D = controle.collect(store, window.sid)
+    assert D["checks"] and all(ok for _, ok, _ in D["checks"]), D["checks"]
+    assert D["cst"]["conf"] and D["cst"]["conf"] == D["st"]["conf"]
+    for th in ("print", "screen"):
+        assert len(report.build(store, window.sid, theme=th)) == len(pages_)
+    report.build(store, window.sid, theme="print")
+    n0 = store.next_report_version(window.sid)
+    report.export_pdf(store, window.sid, tmp / "version.pdf")
+    assert store.next_report_version(window.sid) == n0 + 1
+    store.export_json(tmp / "tout.json")
+    import json as _json
+    js = _json.loads((tmp / "tout.json").read_text())
+    assert js["seances"] and js["seances"][0]["rapports"] and "conf" in js["seances"][0]["statistiques"]
     first = window.rlist.item(0)
     first.setCheckState(Qt.Unchecked)
     assert window.report_only() is not None

@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap,
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
-                               QTextBrowser, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
 from . import adjust, doublons, draw, i18n, report, scoring, vision
 from .i18n import tr
@@ -252,6 +252,7 @@ class Window(QMainWindow):
         self.button(lv, tr("Fusionner avec la précédente"), self.merge_session)
         self.button(lv, tr("Supprimer la séance"), self.delete_session)
         self.button(lv, tr("Exporter tout en CSV…"), self.export_csv)
+        self.button(lv, tr("Exporter tout en JSON…"), self.export_json)
         self.button(lv, tr("Sauvegarder la base…"), self.backup)
 
         self.tabs = QTabWidget()
@@ -387,7 +388,7 @@ class Window(QMainWindow):
         v = QVBoxLayout(w)
         form = QHBoxLayout()
         self.fields = {}
-        for key, label in (("titre", tr("Titre")), ("arme", tr("Arme")), ("plomb", tr("Plomb")), ("notes", tr("Notes"))):
+        for key, label in (("titre", tr("Titre")), ("lieu", tr("Lieu")), ("arme", tr("Arme")), ("plomb", tr("Plomb")), ("notes", tr("Notes"))):
             form.addWidget(QLabel(label))
             e = QLineEdit()
             e.editingFinished.connect(lambda k=key: self.save_session(k, self.fields[k].text()))
@@ -410,12 +411,26 @@ class Window(QMainWindow):
         pick.addWidget(self.rlist, 1)
         for text, on in ((tr("Toutes"), True), (tr("Aucune"), False)):
             self.button(pick, text, lambda o=on: self.report_all(o))
+        pick.addWidget(QLabel(tr("Thème")))
+        self.theme = QComboBox()
+        self.theme.addItem(tr("Impression"), "print")
+        self.theme.addItem(tr("Écran"), "screen")
+        self.theme.setCurrentIndex(self.theme.findData(i18n.read_settings(self.store.root / "reglages.json").get("theme", "print")))
+        self.theme.currentIndexChanged.connect(lambda _: (i18n.save_setting(self.store.root / "reglages.json", "theme", self.theme.currentData()),
+                                                          self.show_report()))
+        pick.addWidget(self.theme)
         box = QWidget()
         box.setLayout(pick)
         box.setFixedWidth(190)
         body.addWidget(box)
-        self.report = QTextBrowser()
-        self.report.setStyleSheet("QTextBrowser { background: #f3f4f6; color: #1f2937; border: none; }")
+        self.report = QScrollArea()
+        self.report.setWidgetResizable(True)
+        self.report.setFrameShape(QScrollArea.NoFrame)
+        self.report_box = QWidget()
+        self.report_lay = QVBoxLayout(self.report_box)
+        self.report_lay.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.report.setWidget(self.report_box)
+        self.report_images, self.report_labels, self.report_doc = [], [], None
         body.addWidget(self.report, 1)
         v.addLayout(body, 1)
         self.report_off, self.report_sid = set(), None
@@ -780,14 +795,34 @@ class Window(QMainWindow):
         return None if not self.report_off else {c["id"] for c in self.store.cards(self.sid)} - self.report_off
 
     def show_report(self):
+        for lab in self.report_labels:
+            lab.deleteLater()
+        self.report_labels, self.report_images, self.report_doc = [], [], None
         if not self.sid:
-            self.report.clear()
             return
         bar = self.report.verticalScrollBar()
         keep = bar.value()
-        self.report.setDocument(report.build(self.store, self.sid, width=max(680, min(1200, self.report.viewport().width() - 24)), only=self.report_only()))
-        self._doc = self.report.document()
+        theme = self.theme.currentData()
+        self.report_doc = report.build(self.store, self.sid, only=self.report_only(), theme=theme)
+        self.report_images = self.report_doc.images()
+        self.report_box.setStyleSheet("background: %s;" % ("#2A2F36" if theme == "print" else "#0A121F"))
+        for _ in self.report_images:
+            lab = QLabel()
+            lab.setAlignment(Qt.AlignCenter)
+            self.report_lay.addWidget(lab)
+            self.report_labels.append(lab)
+        self.fit_report()
         self.report.verticalScrollBar().setValue(keep)
+
+    def fit_report(self):
+        width = max(400, min(1240, self.report.viewport().width() - 40))
+        for lab, img in zip(self.report_labels, self.report_images):
+            lab.setPixmap(QPixmap.fromImage(img.scaledToWidth(width, Qt.SmoothTransformation)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if getattr(self, "report_images", None):
+            self.fit_report()
 
     def report_picked(self):
         self.report_off = {self.rlist.item(i).data(Qt.UserRole) for i in range(self.rlist.count())
@@ -822,11 +857,17 @@ class Window(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), name, "PDF (*.pdf)")
         if path:
             report.export_pdf(self.store, self.sid, path, self.report_only())
+            self.show_report()
 
     def export_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), "tirs.csv", "CSV (*.csv)")
         if path:
             self.store.export_csv(path)
+
+    def export_json(self):
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), "tirs.json", "JSON (*.json)")
+        if path:
+            self.store.export_json(path)
 
     def backup(self):
         path, _ = QFileDialog.getSaveFileName(self, tr("Sauvegarder"), "stand_sauvegarde.zip", "Zip (*.zip)")

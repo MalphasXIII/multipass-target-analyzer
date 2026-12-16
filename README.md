@@ -35,9 +35,9 @@ Le carton est redressé, les trous repérés, chacun avec sa valeur carton, son 
 
 ## Le compte rendu façon stand de tir
 
-Séries, total, décimal, moyenne, mouches, groupement, dérive. Export PDF en un clic.
+Rapport A4 sobre, en quatre parties (synthèse lisible seule, analyse statistique, détail des cartons, journal de session) plus une annexe méthodologique. Cercle de confiance ≈ 2σ/√n, complétude, qualité d'image, contrôles de cohérence avant génération, versions du rapport. Export PDF vectoriel, thème impression ou écran.
 
-<img src="docs/compte-rendu.jpg" alt="Compte rendu de séance avec tableaux de résultats et de séries" width="100%">
+<img src="docs/compte-rendu.jpg" alt="Compte rendu de séance : synthèse et détail des cartons" width="100%">
 
 ## Où partent tes plombs
 

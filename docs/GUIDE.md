@@ -72,8 +72,17 @@ rejoint la séance du jour la plus proche en heure. Dans « Impacts cumulés »,
 
 ## Compte rendu
 
-Rapport graphique : bandeau, tuiles de résultat, barres par carton, puis une page par carton (photo annotée,
-rose de dérive, schéma cercle/ellipse, une barre par plomb avec sa direction et sa distance au centre). « Groupement et dérive » cumule les cartons cochés
+Rapport A4 paginé (en-tête, pied de page « Page n / N », marges de 15 mm), en quatre parties :
+**01 Synthèse** (lisible seule), **02 Analyse statistique** (données, observations en trois catégories : mesurée,
+limite méthodologique, utilisateur), **03 Détail des cartons** (identifiant stable `C<n>`, statut, photo annotée,
+rose de dérive, cercle/ellipse, une ligne par plomb avec direction, distance et confiance ; les cartons exclus sont
+listés avec leur motif), **04 Journal de session** (métadonnées, complétude, qualité de reconnaissance, contrôles de
+cohérence, anomalies, historique mensuel, versions du rapport, notes) et une annexe méthodologique.
+Le **cercle de confiance** (≈ 2σ/√n, pointillé doré) entoure le point moyen : une dérive plus petite ne se distingue
+pas du bruit. Un impact déplacé ou ajouté à la main est compté à 100 % (marqué « M », bleu sur la photo).
+Le thème Impression (fond blanc) ou Écran se choisit sous la liste des cartons ; le PDF est toujours en impression.
+Chaque export PDF enregistre une version du rapport dans la base ; « Exporter tout en JSON… » sort toutes les séances.
+Le rapport ne donne aucun conseil de réglage ni cause : il décrit des mesures. « Groupement et dérive » cumule les cartons cochés
 dans la liste à gauche ; le PDF suit cette sélection. Le groupement donne le plus petit **cercle** contenant
 tous les plombs (Ø et surface) et la plus petite **ellipse** (D1, D2, angle du grand axe depuis l'horizontale,
 surface). Dimensions bord des plombs compris ; surfaces en mm².
@@ -131,7 +140,7 @@ cercle 1 = 0,940 × côté, visuel noir (zones 7 à 10) = 0,386 × côté. Pour 
 
 Séries, total, décimal, moyenne, 10 et mouches ; point moyen, dérive et test de significativité,
 rayon moyen, R50, écart extrême, écarts-types ; score recentré ; impacts isolés ; carte de chaleur ;
-progression ; cartons d'essai ; compte rendu PDF ; export CSV ; sauvegarde.
+progression ; cartons d'essai ; compte rendu PDF ; export CSV et JSON ; sauvegarde.
 Comparaison avec les logiciels de stand : [FONCTIONNALITES.md](../FONCTIONNALITES.md).
 
 ## Données
