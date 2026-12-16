@@ -1,8 +1,11 @@
 """Habillage de l'application : palette bleu nuit, filets fins, accent doré (même identité que le rapport)."""
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 
-BG, PANEL, FIELD = "#0F1B2D", "#17263B", "#12203A"
-INK, TEXT, MUTED, LINE, GOLD, OK = "#F1F5F9", "#CBD5E1", "#94A3B8", "#2C3C54", "#D49B35", "#3DB08F"
+from . import tokens
+
+_P = tokens.PALETTE["screen"]
+BG, PANEL, FIELD = _P["bg"], _P["panel"], _P["field"]
+INK, TEXT, MUTED, LINE, GOLD, OK = _P["ink"], _P["text"], _P["muted"], _P["line"], _P["accent"], _P["ok"]
 
 QSS = f"""
 * {{ outline: 0; }}

@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import ENGINE, __version__, detection, scoring, vision
+from . import i18n
 from .i18n import tr
 
 try:
@@ -60,6 +61,48 @@ CREATE TRIGGER IF NOT EXISTS carton_u AFTER UPDATE ON carton BEGIN
 """
 
 
+class MigrationError(RuntimeError):
+    pass
+
+
+def _cols(db, table):
+    return [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+
+
+def _m_confiance(db):
+    if "confiance" not in _cols(db, "impact"):
+        db.execute("ALTER TABLE impact ADD COLUMN confiance REAL")
+
+
+def _m_session(db):
+    have = _cols(db, "session")
+    for col in ("uid TEXT", "cree TEXT", "modifie TEXT", "lieu TEXT DEFAULT ''"):
+        if col.split()[0] not in have:
+            db.execute(f"ALTER TABLE session ADD COLUMN {col}")
+    for r in db.execute("SELECT id, debut FROM session WHERE uid IS NULL").fetchall():
+        db.execute("UPDATE session SET uid=?, cree=?, modifie=? WHERE id=?", (uuid.uuid4().hex[:12], r[1], r[1], r[0]))
+    for statement in TRIGGER_STATEMENTS:
+        db.execute(statement)
+
+
+def _m_manuel(db):
+    if "conf_algo" not in _cols(db, "impact"):
+        db.execute("ALTER TABLE impact ADD COLUMN conf_algo REAL")      # confiance du moteur, conservée si l'impact est corrigé
+    if "manuel" not in _cols(db, "impact"):
+        db.execute("ALTER TABLE impact ADD COLUMN manuel INTEGER DEFAULT 0")
+        db.execute("UPDATE impact SET manuel=1, confiance=1.0 WHERE confiance IS NULL")    # avant : sans note = saisi à la main
+
+
+def _m_original(db):
+    if "original" not in _cols(db, "carton"):
+        db.execute("ALTER TABLE carton ADD COLUMN original TEXT")      # photo d'origine conservée hors des copies de consultation
+
+
+MIGRATIONS = [(1, _m_confiance), (2, _m_session), (3, _m_manuel), (4, _m_original)]
+SCHEMA_VERSION = MIGRATIONS[-1][0]
+TRIGGER_STATEMENTS = [s.strip() + " END;" for s in TRIGGERS.split("END;") if s.strip()]
+
+
 def dump_geom(g):
     return json.dumps({k: np.asarray(v).tolist() for k, v in g.items()})
 
@@ -94,6 +137,8 @@ def shrink(path, target, side, quality):
 def load_rect(path):
     """Carton redressé à la taille de travail, qu'il ait été archivé ou non."""
     img = cv2.imread(str(path))
+    if img is None:
+        raise FileNotFoundError(tr("Image introuvable ou illisible : {name}", name=Path(path).name))
     if img.shape[0] != vision.N:
         img = cv2.resize(img, (vision.N, vision.N), interpolation=cv2.INTER_CUBIC)
     return img
@@ -124,24 +169,41 @@ class Store:
         self.db = sqlite3.connect(self.root / "multipass.db")
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
+        self.keep_originals = bool(i18n.read_settings(self.root / "reglages.json").get("originaux", False))
+        self._migrate()
+
+    def _migrate(self):
+        """Migrations numérotées (PRAGMA user_version). Une copie de la base précède toute migration ;
+        en cas d'échec, la base d'avant est remise en place."""
+        path = self.root / "multipass.db"
+        fresh = not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session'").fetchall()
         self.db.executescript(SCHEMA)
-        if "confiance" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
-            self.run("ALTER TABLE impact ADD COLUMN confiance REAL")      # bases antérieures
-        if "conf_algo" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
-            self.run("ALTER TABLE impact ADD COLUMN conf_algo REAL")      # confiance de la détection, conservée si l'impact est corrigé
-        if "manuel" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
-            self.run("ALTER TABLE impact ADD COLUMN manuel INTEGER DEFAULT 0")
-            # avant : un impact sans note était un impact déplacé ou ajouté à la main
-            self.run("UPDATE impact SET manuel=1, confiance=1.0 WHERE confiance IS NULL")
-        have = [r["name"] for r in self.q("PRAGMA table_info(session)")]
-        for col in ("uid TEXT", "cree TEXT", "modifie TEXT", "lieu TEXT DEFAULT ''"):
-            if col.split()[0] not in have:
-                self.run(f"ALTER TABLE session ADD COLUMN {col}")
-        self.db.executescript(TRIGGERS)
-        with self.db:
-            for r in self.q("SELECT id, debut FROM session WHERE uid IS NULL"):
-                self.db.execute("UPDATE session SET uid=?, cree=?, modifie=? WHERE id=?",
-                                (uuid.uuid4().hex[:12], r["debut"], r["debut"], r["id"]))
+        current = self.db.execute("PRAGMA user_version").fetchone()[0]
+        pending = [(v, f) for v, f in MIGRATIONS if v > current]
+        if not pending:
+            return
+        saved = None
+        if not fresh:
+            saved = path.with_name(f"multipass.db.avant-v{current}")
+            self.db.commit()
+            dst = sqlite3.connect(saved)
+            self.db.backup(dst)
+            dst.close()
+        try:
+            for v, f in pending:
+                self.db.execute("BEGIN")
+                try:
+                    f(self.db)
+                    self.db.execute(f"PRAGMA user_version={v}")
+                    self.db.execute("COMMIT")
+                except Exception:
+                    self.db.execute("ROLLBACK")
+                    raise
+        except Exception as e:
+            self.db.close()
+            if saved:
+                shutil.copyfile(saved, path)
+            raise MigrationError(tr("Migration {v} impossible ({error}). La base d'avant est conservée.", v=v, error=e)) from e
 
     def q(self, sql, *args):
         return self.db.execute(sql, args).fetchall()
@@ -322,6 +384,11 @@ class Store:
         geom = load_geom(c["geom"])
         geom["shape"] = list(self.photo_shape(c, geom))          # à noter avant de réduire
         self.set("carton", cid, "geom", dump_geom(geom))
+        if self.keep_originals and not c["original"]:
+            (self.root / "originaux").mkdir(exist_ok=True)
+            kept = self.root / "originaux" / photo.name
+            shutil.copyfile(photo, kept)
+            self.set("carton", cid, "original", str(kept.relative_to(self.root)))
         small = photo.with_suffix(".jpg")
         shrink(photo, small, *ARCHIVE_PHOTO)
         if small.exists():
@@ -360,20 +427,55 @@ class Store:
             self.db.execute("UPDATE carton SET valide=0 WHERE id=?", (cid,))
         self.log(cid, "nouvelle détection", "", f"{len(shots)} impacts")
 
+    # ----- corbeille : rien n'est effacé sans pouvoir être retrouvé -----
+    def _to_trash(self, kind, label, files):
+        """Déplace les fichiers dans corbeille/<date>_<type>/ avec un descriptif ; renvoie le dossier."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        folder = self.root / "corbeille" / f"{stamp}_{kind}"
+        folder.mkdir(parents=True, exist_ok=True)
+        moved = []
+        for f in files:
+            src = self.root / f if f else None
+            if src and src.is_file():
+                dst = folder / f.replace("/", "__")
+                shutil.move(str(src), dst)
+                moved.append({"fichier": f, "dans": dst.name})
+        (folder / "meta.json").write_text(json.dumps({"type": kind, "libelle": label, "date": stamp, "fichiers": moved},
+                                                     ensure_ascii=False, indent=1), encoding="utf-8")
+        return folder
+
+    def trash_list(self):
+        out = []
+        for m in sorted((self.root / "corbeille").glob("*/meta.json")) if (self.root / "corbeille").exists() else []:
+            try:
+                d = json.loads(m.read_text(encoding="utf-8"))
+                d["taille"] = sum(p.stat().st_size for p in m.parent.iterdir())
+                d["dossier"] = m.parent.name
+                out.append(d)
+            except (OSError, ValueError):
+                continue
+        return out
+
+    def empty_trash(self):
+        """Vide définitivement la corbeille (action explicite) ; renvoie les octets libérés."""
+        folder = self.root / "corbeille"
+        size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) if folder.exists() else 0
+        shutil.rmtree(folder, ignore_errors=True)
+        return size
+
     def delete_session(self, sid):
-        files = [f for c in self.cards(sid) for f in (c["photo"], c["image"])]
+        s = self.session(sid)
+        files = [f for c in self.cards(sid) for f in (c["photo"], c["image"], c["original"]) if f]
         for c in self.cards(sid):
             self.run("DELETE FROM distinct_pair WHERE a=? OR b=?", c["id"], c["id"])
         self.run("DELETE FROM session WHERE id=?", sid)
-        for f in files:
-            (self.root / f).unlink(missing_ok=True)
+        self._to_trash("seance", f"séance du {s['debut']}", files)
 
     def delete_card(self, cid):
         c = self.card(cid)
         self.run("DELETE FROM carton WHERE id=?", cid)
         self.run("DELETE FROM distinct_pair WHERE a=? OR b=?", cid, cid)
-        for f in (c["photo"], c["image"]):
-            (self.root / f).unlink(missing_ok=True)
+        self._to_trash("carton", f"carton du {c['prise']}", [c["photo"], c["image"], c["original"]])
 
     def analyse(self, sid):
         """Statistiques de la séance (hors cartons d'essai)."""
@@ -439,9 +541,95 @@ class Store:
             data["seances"].append(ses)
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
 
+    # ----- sauvegarde, restauration, diagnostic -----
     def backup(self, path):
+        """ZIP cohérent : instantané SQLite (API de sauvegarde) + fichiers + manifest.json (tailles, SHA-256, versions)."""
+        import tempfile
+        path = Path(path)
         self.db.commit()
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in self.root.rglob("*"):
-                if f.is_file() and f.resolve() != Path(path).resolve():
-                    z.write(f, f.relative_to(self.root))
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "multipass.db"
+            dst = sqlite3.connect(snap)
+            self.db.backup(dst)
+            dst.close()
+            entries = [("multipass.db", snap)]
+            for f in sorted(self.root.rglob("*")):
+                rel = f.relative_to(self.root)
+                if not f.is_file() or rel.parts[0] in ("corbeille", "sauvegardes") or f.name.startswith("multipass.db") \
+                        or f.resolve() == path.resolve():
+                    continue
+                entries.append((rel.as_posix(), f))
+            manifest = {"logiciel": "Multipass Target Analyzer", "version": __version__, "schema": SCHEMA_VERSION,
+                        "date": datetime.now().isoformat(timespec="seconds"), "fichiers": []}
+            for name, f in entries:
+                manifest["fichiers"].append({"nom": name, "taille": f.stat().st_size,
+                                             "sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+            tmp_zip = path.with_name(path.name + ".part")
+            with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, f in entries:
+                    z.write(f, name)
+                z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+            os.replace(tmp_zip, path)                       # le fichier final n'existe que s'il est complet
+        return manifest
+
+    def diagnostic(self):
+        """Contrôle d'intégrité : base, fichiers manquants, fichiers orphelins."""
+        out = {"base": self.db.execute("PRAGMA integrity_check").fetchone()[0], "manquants": [], "orphelins": []}
+        known = set()
+        for c in self.q("SELECT photo, image, original FROM carton"):
+            for f in c:
+                if f:
+                    known.add(f)
+                    if not (self.root / f).is_file():
+                        out["manquants"].append(f)
+        for d in ("images", "originaux"):
+            for f in sorted((self.root / d).glob("*")) if (self.root / d).exists() else []:
+                if f.is_file() and f.relative_to(self.root).as_posix() not in known:
+                    out["orphelins"].append(f.relative_to(self.root).as_posix())
+        out["ok"] = out["base"] == "ok" and not out["manquants"]
+        return out
+
+
+def verify_backup(path):
+    """Liste les anomalies d'une sauvegarde (vide si elle est intègre)."""
+    problems = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            if "manifest.json" not in z.namelist():
+                return [tr("manifest.json absent")]
+            manifest = json.loads(z.read("manifest.json"))
+            for e in manifest["fichiers"]:
+                try:
+                    data = z.read(e["nom"])
+                except KeyError:
+                    problems.append(tr("{name} : absent de l'archive", name=e["nom"]))
+                    continue
+                if hashlib.sha256(data).hexdigest() != e["sha256"] or len(data) != e["taille"]:
+                    problems.append(tr("{name} : contenu altéré", name=e["nom"]))
+    except (zipfile.BadZipFile, OSError, ValueError, KeyError) as e:
+        problems.append(tr("Archive illisible ({error})", error=e))
+    return problems
+
+
+def restore_backup(path, dest):
+    """Restaure une sauvegarde vérifiée dans un dossier neuf (jamais par-dessus une base existante)."""
+    dest = Path(dest)
+    if dest.exists() and any(dest.iterdir()):
+        raise FileExistsError(tr("Le dossier de destination n'est pas vide : {name}", name=dest))
+    problems = verify_backup(path)
+    if problems:
+        raise ValueError("; ".join(problems))
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path) as z:
+        for name in json.loads(z.read("manifest.json"))["fichiers"]:
+            target = (dest / name["nom"]).resolve()
+            if dest.resolve() not in target.parents:
+                raise ValueError(tr("Chemin refusé dans l'archive : {name}", name=name["nom"]))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name["nom"]))
+    check = Store(dest)                                      # ouverture = migrations éventuelles + contrôle
+    report = check.diagnostic()
+    check.db.close()
+    if not report["ok"]:
+        raise ValueError(tr("La base restaurée échoue au contrôle d'intégrité."))
+    return dest

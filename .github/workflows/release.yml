@@ -1,0 +1,32 @@
+name: Publication
+# Construit une application macOS autonome (sans Python à installer) quand on pousse une étiquette vX.Y.Z.
+# Non signée : voir docs/DISTRIBUTION.md pour la signature et la notarisation.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  app:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python tests/test_donnees.py
+      - name: Application autonome
+        run: |
+          pyinstaller --noconfirm --windowed --name "Multipass Target Analyzer" \
+            --add-data "multipass/reference.png:multipass" --add-data "multipass/modele.json:multipass" \
+            --osx-bundle-identifier fr.multipass.targetanalyzer \
+            lancer_app.py
+          cd dist && zip -qry "../MultipassTargetAnalyzer-${GITHUB_REF_NAME}-macos.zip" "Multipass Target Analyzer.app"
+          cd .. && shasum -a 256 MultipassTargetAnalyzer-*.zip > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MultipassTargetAnalyzer-*.zip
+            SHA256SUMS.txt
+          body_path: CHANGELOG.md

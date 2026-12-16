@@ -171,3 +171,8 @@ python tests/test_bout_en_bout.py
 
 Le test fabrique un carton synthétique vu de travers. Le workflow `.github/workflows/macos.yml`
 l'exécute sur macOS à chaque push.
+
+
+## Réglages, sauvegardes et corbeille
+
+L'onglet **Réglages** regroupe : la conservation des photos d'origine à la validation, la sauvegarde (ZIP avec empreintes), sa vérification, la restauration dans un dossier vide, le diagnostic (intégrité de la base, fichiers manquants ou orphelins), le vidage de la corbeille et les exports. Supprimer un carton ou une séance déplace ses photos dans `corbeille/` ; rien n'est détruit avant « Vider la corbeille ». Au lancement d'une version plus récente, la base est migrée après une copie `multipass.db.avant-vN`. La liste des séances se filtre par date, lieu, titre ou notes.

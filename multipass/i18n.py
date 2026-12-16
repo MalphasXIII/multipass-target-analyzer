@@ -7,7 +7,7 @@ current = "fr"
 
 
 def tr(text, **fields):
-    if current != "fr":
+    if current != "fr" and text in TEXTS:                  # texte non traduit : repli sur le français plutôt qu'une erreur
         text = TEXTS[text][0 if current == "en" else 1]
     return text.format(**fields) if fields else text
 
@@ -415,4 +415,38 @@ TEXTS = {
     'état antérieur restauré': ('previous state restored', 'पिछली स्थिति बहाल'),
     '90° horaire': ('90° clockwise', '90° घड़ी की दिशा में'),
     '{n} impacts': ('{n} shots', '{n} निशाने'),
+    'Aucune anomalie.': ('No anomaly.', 'कोई विसंगति नहीं।'),
+    'Base : {state}': ('Database: {state}', 'डेटाबेस: {state}'),
+    "Conserver la photo d'origine quand je valide un carton": ('Keep the original photo when I validate a card', 'कार्ड मान्य करने पर मूल फ़ोटो रखें'),
+    'Diagnostic': ('Diagnostic', 'निदान'),
+    'Diagnostic de la base et des fichiers': ('Check database and files', 'डेटाबेस और फ़ाइलों की जाँच'),
+    'Dossier de destination (vide)': ('Destination folder (empty)', 'गंतव्य फ़ोल्डर (खाली)'),
+    'Dossier des données : {path}': ('Data folder: {path}', 'डेटा फ़ोल्डर: {path}'),
+    'Fichier manquant : {name}': ('Missing file: {name}', 'फ़ाइल गायब: {name}'),
+    'Fichier orphelin : {name}': ('Orphan file: {name}', 'अनाथ फ़ाइल: {name}'),
+    'Occupation : {total:.1f} Mo, dont corbeille {trash:.1f} Mo ({n} éléments)': ('Disk use: {total:.1f} MB, of which trash {trash:.1f} MB ({n} items)', 'डिस्क उपयोग: {total:.1f} MB, जिसमें ट्रैश {trash:.1f} MB ({n} आइटम)'),
+    'Rechercher (date, lieu, titre, notes)…': ('Search (date, place, title, notes)…', 'खोजें (तारीख, स्थान, शीर्षक, नोट्स)…'),
+    'Restaurer une sauvegarde dans un nouveau dossier…': ('Restore a backup into a new folder…', 'बैकअप को नए फ़ोल्डर में बहाल करें…'),
+    'Restaurée dans {path}. Pour l\'utiliser, lancez le logiciel avec MULTIPASS_HOME="{path}".': ('Restored to {path}. To use it, start the software with MULTIPASS_HOME="{path}".', '{path} में बहाल किया गया। इसे उपयोग करने के लिए MULTIPASS_HOME="{path}" के साथ सॉफ़्टवेयर चलाएँ।'),
+    'Réglages': ('Settings', 'सेटिंग्स'),
+    'Sauvegarde': ('Backup', 'बैकअप'),
+    'Sauvegarde intègre.': ('Backup is intact.', 'बैकअप सही है।'),
+    'Sauvegarde vérifiée : {n} anomalie(s).': ('Backup verified: {n} anomaly(ies).', 'बैकअप जाँचा गया: {n} विसंगति।'),
+    'Sinon la validation réduit les images pour économiser de la place (irréversible).': ('Otherwise validation shrinks the images to save space (irreversible).', 'अन्यथा मान्य करने पर जगह बचाने के लिए चित्र छोटे हो जाते हैं (अपरिवर्तनीय)।'),
+    'Supprimer ce carton ? Ses photos vont dans la corbeille.': ('Delete this card? Its photos go to the trash.', 'यह कार्ड हटाएँ? इसकी फ़ोटो ट्रैश में जाएँगी।'),
+    'Supprimer cette séance ? Ses photos vont dans la corbeille.': ('Delete this session? Its photos go to the trash.', 'यह सत्र हटाएँ? इसकी फ़ोटो ट्रैश में जाएँगी।'),
+    'Vider définitivement la corbeille ? Les photos supprimées seront perdues.': ('Empty the trash for good? Deleted photos will be lost.', 'ट्रैश स्थायी रूप से खाली करें? हटाई गई फ़ोटो खो जाएँगी।'),
+    'Vider la corbeille…': ('Empty the trash…', 'ट्रैश खाली करें…'),
+    'Vérifier une sauvegarde…': ('Verify a backup…', 'बैकअप जाँचें…'),
+    'Écriture impossible ({error}).': ('Cannot write ({error}).', 'लिखना संभव नहीं ({error})।'),
+    'Image absente': ('Image missing', 'चित्र अनुपस्थित'),
+    'Archive illisible ({error})': ('Unreadable archive ({error})', 'अपठनीय संग्रह ({error})'),
+    "Chemin refusé dans l'archive : {name}": ('Path refused in archive: {name}', 'संग्रह में पथ अस्वीकृत: {name}'),
+    'Image introuvable ou illisible : {name}': ('Image not found or unreadable: {name}', 'चित्र नहीं मिला या अपठनीय: {name}'),
+    "La base restaurée échoue au contrôle d'intégrité.": ('The restored database fails the integrity check.', 'बहाल डेटाबेस अखंडता जाँच में विफल है।'),
+    "Le dossier de destination n'est pas vide : {name}": ('The destination folder is not empty: {name}', 'गंतव्य फ़ोल्डर खाली नहीं है: {name}'),
+    "Migration {v} impossible ({error}). La base d'avant est conservée.": ('Migration {v} failed ({error}). The previous database is kept.', 'माइग्रेशन {v} विफल ({error})। पिछला डेटाबेस सुरक्षित है।'),
+    'manifest.json absent': ('manifest.json missing', 'manifest.json अनुपस्थित'),
+    "{name} : absent de l'archive": ('{name}: missing from archive', '{name}: संग्रह में अनुपस्थित'),
+    '{name} : contenu altéré': ('{name}: content altered', '{name}: सामग्री बदली हुई'),
 }

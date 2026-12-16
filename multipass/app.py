@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from . import adjust, doublons, draw, i18n, report, scoring, theme, vision
 from .i18n import tr
-from .store import Store
+from .store import Store, restore_backup, verify_backup
 
 
 class Canvas(QWidget):
@@ -244,6 +244,11 @@ class Window(QMainWindow):
         lv.addWidget(self.side)
         self.button(lv, tr("Importer des photos…"), self.import_dialog)
         lv.addWidget(QLabel(tr("Séances")))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Rechercher (date, lieu, titre, notes)…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _: self.reload_sessions(self.sid))
+        lv.addWidget(self.search)
         self.sessions = QListWidget()
         self.sessions.currentItemChanged.connect(lambda it, _: it and self.open_session(it.data(Qt.UserRole)))
         lv.addWidget(self.sessions, 1)
@@ -251,15 +256,13 @@ class Window(QMainWindow):
         b.setToolTip(tr("Le carton sélectionné et les suivants forment une nouvelle séance"))
         self.button(lv, tr("Fusionner avec la précédente"), self.merge_session)
         self.button(lv, tr("Supprimer la séance"), self.delete_session)
-        self.button(lv, tr("Exporter tout en CSV…"), self.export_csv)
-        self.button(lv, tr("Exporter tout en JSON…"), self.export_json)
-        self.button(lv, tr("Sauvegarder la base…"), self.backup)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.cards_tab(), tr("Cartons"))
         self.tabs.addTab(self.report_tab(), tr("Compte rendu"))
         self.tabs.addTab(self.synth_tab(), tr("Impacts cumulés"))
         self.tabs.addTab(self.progress_tab(), tr("Progression"))
+        self.tabs.addTab(self.settings_tab(), tr("Réglages"))
         self.tabs.currentChanged.connect(lambda _: self.refresh_views())
         split = QSplitter()
         split.addWidget(left)
@@ -554,11 +557,78 @@ class Window(QMainWindow):
         area.setWidget(self.progress)
         return area
 
+    def settings_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setAlignment(Qt.AlignTop)
+        path = self.store.root / "reglages.json"
+        v.addWidget(QLabel(tr("Dossier des données : {path}", path=self.store.root)))
+        self.keep = QCheckBox(tr("Conserver la photo d'origine quand je valide un carton"))
+        self.keep.setToolTip(tr("Sinon la validation réduit les images pour économiser de la place (irréversible)."))
+        self.keep.setChecked(self.store.keep_originals)
+        self.keep.toggled.connect(self.set_keep)
+        v.addWidget(self.keep)
+        self.storage = QLabel()
+        v.addWidget(self.storage)
+        for text, slot in ((tr("Sauvegarder la base…"), self.backup), (tr("Vérifier une sauvegarde…"), self.check_backup),
+                           (tr("Restaurer une sauvegarde dans un nouveau dossier…"), self.restore),
+                           (tr("Diagnostic de la base et des fichiers"), self.diagnose),
+                           (tr("Vider la corbeille…"), self.empty_trash),
+                           (tr("Exporter tout en CSV…"), self.export_csv), (tr("Exporter tout en JSON…"), self.export_json)):
+            b = self.button(v, text, slot)
+            b.setMaximumWidth(420)
+        self.refresh_storage()
+        return w
+
+    def refresh_storage(self):
+        size = lambda p: sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) / 1e6 if p.exists() else 0
+        self.storage.setText(tr("Occupation : {total:.1f} Mo, dont corbeille {trash:.1f} Mo ({n} éléments)",
+                                total=size(self.store.root), trash=size(self.store.root / "corbeille"), n=len(self.store.trash_list())))
+
+    def set_keep(self, on):
+        self.store.keep_originals = on
+        i18n.save_setting(self.store.root / "reglages.json", "originaux", on)
+
+    def check_backup(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Vérifier une sauvegarde…"), "", "Zip (*.zip)")
+        if path:
+            problems = verify_backup(path)
+            QMessageBox.information(self, tr("Sauvegarde"), tr("Sauvegarde intègre.") if not problems else "\n".join(problems))
+
+    def restore(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Restaurer une sauvegarde dans un nouveau dossier…"), "", "Zip (*.zip)")
+        if not path:
+            return
+        dest = QFileDialog.getExistingDirectory(self, tr("Dossier de destination (vide)"))
+        if dest:
+            try:
+                restore_backup(path, dest)
+                QMessageBox.information(self, tr("Sauvegarde"), tr("Restaurée dans {path}. Pour l'utiliser, lancez le logiciel avec MULTIPASS_HOME=\"{path}\".", path=dest))
+            except Exception as e:
+                QMessageBox.warning(self, tr("Sauvegarde"), str(e))
+
+    def diagnose(self):
+        d = self.store.diagnostic()
+        lines = [tr("Base : {state}", state=d["base"])]
+        lines += [tr("Fichier manquant : {name}", name=n) for n in d["manquants"][:15]]
+        lines += [tr("Fichier orphelin : {name}", name=n) for n in d["orphelins"][:15]]
+        if d["ok"] and not d["orphelins"]:
+            lines.append(tr("Aucune anomalie."))
+        QMessageBox.information(self, tr("Diagnostic"), "\n".join(lines))
+
+    def empty_trash(self):
+        if self.store.trash_list() and self.confirm(tr("Vider définitivement la corbeille ? Les photos supprimées seront perdues.")):
+            self.store.empty_trash()
+            self.refresh_storage()
+
     # ----- données -----
     def reload_sessions(self, select=None):
         self.sessions.blockSignals(True)
         self.sessions.clear()
-        rows = self.store.sessions()
+        needle = self.search.text().strip().lower()
+        rows = [s for s in self.store.sessions()
+                if not needle or needle in " ".join(str(s[k] or "") for k in ("debut", "titre", "lieu", "notes", "arme", "plomb")).lower()
+                or needle in report.when(s["debut"]).lower()]
         for s in rows:
             st = self.store.analyse(s["id"])[0]
             text = report.when(s["debut"]) + ("\n" + tr("{n} plombs · moy. {mean:.2f}", n=st["n"], mean=st["carton"]["moy"]) if st else "")
@@ -736,14 +806,16 @@ class Window(QMainWindow):
             self._photo = label
 
     def delete_card(self):
-        if self.cid and self.confirm(tr("Supprimer définitivement ce carton ?")):
+        if self.cid and self.confirm(tr("Supprimer ce carton ? Ses photos vont dans la corbeille.")):
             self.store.delete_card(self.cid)
             self.reload_sessions(self.sid)
+            self.refresh_storage()
 
     def delete_session(self):
-        if self.sid and self.confirm(tr("Supprimer définitivement cette séance et ses photos ?")):
+        if self.sid and self.confirm(tr("Supprimer cette séance ? Ses photos vont dans la corbeille.")):
             self.store.delete_session(self.sid)
             self.reload_sessions()
+            self.refresh_storage()
 
     def import_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr("Photos des cartons"), "",
@@ -882,7 +954,11 @@ class Window(QMainWindow):
     def backup(self):
         path, _ = QFileDialog.getSaveFileName(self, tr("Sauvegarder"), "stand_sauvegarde.zip", "Zip (*.zip)")
         if path:
-            self.store.backup(path)
+            try:
+                self.store.backup(path)
+                QMessageBox.information(self, tr("Sauvegarde"), tr("Sauvegarde vérifiée : {n} anomalie(s).", n=len(verify_backup(path))))
+            except OSError as e:
+                QMessageBox.warning(self, tr("Sauvegarde"), tr("Écriture impossible ({error}).", error=e))
 
 
 def start(store, previous=None):

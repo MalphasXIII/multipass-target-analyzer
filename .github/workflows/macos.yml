@@ -11,5 +11,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      - run: python tests/test_i18n.py
+      - run: python tests/test_donnees.py
       - run: python tests/test_bout_en_bout.py
       - run: HOME="$RUNNER_TEMP" ./installer_app.command
+      - name: Vulnérabilités connues des dépendances (informatif)
+        continue-on-error: true
+        run: pip install pip-audit && pip-audit -r requirements.txt

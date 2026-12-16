@@ -7,6 +7,7 @@ import math
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPageSize, QPainter, QPainterPath, QPdfWriter, QPen, QPolygonF
 
+from . import tokens
 from .i18n import tr
 
 PW, PH = 1240, 1754                 # A4 à 150 ppp
@@ -15,12 +16,7 @@ HEAD, FOOT = 40, 44
 TOP, BOTTOM, CW = M + HEAD, PH - M - FOOT, PW - 2 * M
 GAP = 22
 
-PALETTE = {                         # centralisée : tout le document en dérive
-    "print": dict(bg="#FFFFFF", panel="#F4F6F8", ink="#142338", text="#334155", muted="#6B7788", line="#D5DBE3",
-                  accent="#D49B35", ok="#25856A", bad="#B4443C"),
-    "screen": dict(bg="#0F1B2D", panel="#17263B", ink="#F1F5F9", text="#CBD5E1", muted="#94A3B8", line="#2C3C54",
-                   accent="#D49B35", ok="#3DB08F", bad="#E0786F"),
-}
+PALETTE = tokens.PALETTE                      # jetons partagés avec l'interface
 
 
 class Theme:
@@ -45,7 +41,7 @@ WEIGHT = {"regular": QFont.Normal, "medium": QFont.Medium, "semibold": QFont.Dem
 
 def font(pt, weight="regular", mono=False):
     f = QFont()
-    f.setFamilies(["IBM Plex Mono", "Menlo", "DejaVu Sans Mono"] if mono else ["Inter", "Helvetica Neue", "Arial"])
+    f.setFamilies(tokens.FONT_MONO if mono else tokens.FONT_UI)
     f.setPixelSize(px(pt))
     f.setWeight(WEIGHT[weight])
     return f

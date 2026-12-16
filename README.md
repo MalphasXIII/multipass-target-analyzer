@@ -64,9 +64,10 @@ Fausses couleurs, niveaux automatiques, histogramme, zoom.
 - 📐 **Correction de l'angle de prise de vue** : pas besoin de photographier bien en face
 - 👯 **Détection des doublons** : deux photos du même carton ne comptent pas double
 - 🗂️ **Séances automatiques** d'après l'heure des photos, à scinder ou fusionner
-- 🗜️ **Archivage léger** : environ 100 Ko par carton validé
+- 🗜️ **Archivage léger** : environ 100 Ko par carton validé (ou conserve l'original, au choix)
+- 🛟 **Données protégées** : corbeille, sauvegarde vérifiée par empreintes, restauration contrôlée, migrations avec copie préalable, diagnostic
 - 🔒 **Rien ne sort de ta machine** : ni compte, ni cloud
-- 📤 Export CSV et sauvegarde de la base
+- 📤 Export CSV et JSON ([formats](docs/FORMATS.md))
 
 ## Installer en 3 commandes
 
@@ -82,6 +83,9 @@ Pour avoir l'application dans `~/Applications` : `bash installer_app.command`.
 Sans git : « Code > Download ZIP », décompresser, puis `bash lancer.command`.
 
 Ensuite : envoie les photos **originales** sur le Mac (AirDrop), « Importer des photos », vérifie, valide.
+
+Tests : `python tests/test_i18n.py`, `python tests/test_donnees.py`, `python tests/test_bout_en_bout.py`.
+Journal des versions : [CHANGELOG](CHANGELOG.md) · [dépendances](docs/DEPENDANCES.md) · [distribution](docs/DISTRIBUTION.md).
 
 ## Avant de te lancer
 

@@ -37,6 +37,13 @@ def card_image(store, card, caliber=4.5, st=None):
     """Carton redressé : impacts numérotés (bleu = saisi à la main), cercle de confiance, groupe, point moyen."""
     k = vision.S / store.scale(card["id"])          # pixels par mm réel
     img = QImage(str(store.root / card["image"])).convertToFormat(QImage.Format_ARGB32)
+    if img.isNull():                                 # fichier absent ou illisible : le rapport se construit quand même
+        img = QImage(vision.N, vision.N, QImage.Format_ARGB32)
+        img.fill(QColor("#E4E7EB"))
+        q = QPainter(img)
+        q.setPen(QColor("#5B6573"))
+        q.drawText(img.rect(), Qt.AlignCenter, tr("Image absente"))
+        q.end()
     if img.width() != vision.N:                      # carton archivé : remis à l'échelle
         img = img.scaled(vision.N, vision.N, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     p = QPainter(img)
