@@ -222,8 +222,22 @@ TEXTS = {
     "ISSF déc.": ("ISSF dec.", "ISSF दशमलव"),
     "Cumul": ("Running total", "संचयी"),
     "Groupement et dérive": ("Group and offset", "ग्रुप और विचलन"),
-    "Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50).":
-        ("Red cross: mean point of impact. Blue circle: half of the shots (R50).", "लाल क्रॉस: औसत बिंदु। नीला घेरा: आधे निशाने (R50)।"),
+    "Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50). Cercle vert : plus petit cercle contenant tous les plombs. Ellipse violette : plus petite ellipse les contenant tous (angle depuis l’horizontale, vers le haut). Les dimensions incluent le diamètre du plomb.":
+        ("Red cross: mean point of impact. Blue circle: half of the shots (R50). Green circle: smallest circle containing every shot. "
+         "Purple ellipse: smallest ellipse containing every shot (angle from the horizontal, counter-clockwise). Sizes include the pellet diameter.",
+         "लाल क्रॉस: औसत बिंदु। नीला घेरा: आधे निशाने (R50)। हरा वृत्त: सभी निशानों को समेटने वाला सबसे छोटा वृत्त। "
+         "बैंगनी दीर्घवृत्त: सभी निशानों को समेटने वाला सबसे छोटा दीर्घवृत्त (कोण क्षैतिज से ऊपर की ओर)। माप में छर्रे का व्यास शामिल है।"),
+    "Détail par carton": ("Details for each card", "हर कार्ड का ब्योरा"),
+    "Cartons cumulés : {list}": ("Cards included: {list}", "शामिल कार्ड: {list}"),
+    "Aucun carton sélectionné.": ("No card selected.", "कोई कार्ड चुना नहीं गया।"),
+    "Cercle englobant Ø": ("Enclosing circle Ø", "समाविष्ट वृत्त Ø"),
+    "Surface du cercle": ("Circle area", "वृत्त का क्षेत्रफल"),
+    "Ellipse D1 × D2": ("Ellipse D1 × D2", "दीर्घवृत्त D1 × D2"),
+    "Angle de l'ellipse": ("Ellipse angle", "दीर्घवृत्त का कोण"),
+    "Surface de l'ellipse": ("Ellipse area", "दीर्घवृत्त का क्षेत्रफल"),
+    "Direction": ("Direction", "दिशा"),
+    "Distance au centre": ("Distance from centre", "केंद्र से दूरी"),
+    "Cartons du groupement": ("Cards in group", "ग्रुप के कार्ड"),
     "Point moyen X": ("Mean point X", "औसत बिंदु X"),
     "Point moyen Y": ("Mean point Y", "औसत बिंदु Y"),
     "Dérive": ("Offset", "विचलन"),

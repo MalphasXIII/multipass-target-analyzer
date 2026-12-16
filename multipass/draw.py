@@ -28,7 +28,7 @@ def shot_mark(p, pos, r, color, label=""):
         p.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, label)
 
 
-def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0):
+def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0, extent=False):
     """Synthèse de tous les impacts sur une cible vierge."""
     img = QImage(size, size, QImage.Format_ARGB32)
     img.fill(QColor("white"))
@@ -69,6 +69,19 @@ def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(BLUE, 3, Qt.DashLine))
         p.drawEllipse(m, st["r50"] * k, st["r50"] * k)
+        g = st.get("groupe") if extent else None
+        if g:
+            p.setPen(QPen(QColor(0, 160, 70), 3, Qt.DotLine))
+            cc = g["cercle"]
+            p.drawEllipse(pos(cc["cx"], cc["cy"]), cc["d"] / 2 * k, cc["d"] / 2 * k)
+            if g["ellipse"]:
+                el = g["ellipse"]
+                p.save()
+                p.translate(pos(el["cx"], el["cy"]))
+                p.rotate(-el["angle"])
+                p.setPen(QPen(QColor(150, 40, 190), 3))
+                p.drawEllipse(QPointF(0, 0), el["d1"] / 2 * k, el["d2"] / 2 * k)
+                p.restore()
         p.setPen(QPen(RED, 4))
         p.drawLine(c, m)
         p.drawLine(m + QPointF(-14, 0), m + QPointF(14, 0))

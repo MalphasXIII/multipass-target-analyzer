@@ -1,4 +1,5 @@
 """Carton synthétique vu de travers : calibrage, détection, édition, export."""
+import math
 import os
 import sys
 import tempfile
@@ -194,6 +195,25 @@ def main():
     shift = np.hypot(*np.subtract(geom["center"], clean["center"]))
     print(f"avec ombre : calibrage {geom['rms'][1]:.2f} mm, centre déplacé de {shift:.1f} px")
     assert geom["rms"][1] < vision.GOOD_RMS and shift < 6
+    # groupement : cercle et ellipse englobants, sélection des cartons du rapport
+    ring = [(10 * math.cos(a), 10 * math.sin(a)) for a in np.linspace(0, 6.2, 9)[:-1]]
+    g = scoring.group(ring, 4.5)
+    assert abs(g["cercle"]["d"] - 24.5) < .2 and abs(g["ellipse"]["d1"] - 24.5) < .5
+    line = scoring.group([(-20, 0), (20, 0), (0, 5), (5, -5)], 4.5)         # ellipse allongée à l'horizontale
+    assert line["ellipse"]["angle"] < 15 or line["ellipse"]["angle"] > 165
+    assert line["ellipse"]["d1"] > line["ellipse"]["d2"] and abs(line["cercle"]["d"] - 44.5) < .2
+    assert scoring.group([(0, 0), (3, 4)], 4.5)["ellipse"] is None
+    window.tabs.setCurrentIndex(1)
+    window.report_all(False)
+    assert "Aucun carton" in window.report.toPlainText()
+    window.report_all(True)
+    text = window.report.toPlainText()
+    assert "Détail par carton" in text and "Distance au centre" in text and "Ellipse D1" in text and "↑" in text or "→" in text
+    first = window.rlist.item(0)
+    first.setCheckState(Qt.Unchecked)
+    assert window.report_only() is not None and "Cartons cumulés" in window.report.toPlainText()
+    report.export_pdf(store, window.sid, tmp / "partiel.pdf", window.report_only())
+    window.report_all(True)
     # changement de langue à chaud : chaque vue se construit, et le choix est mémorisé
     from multipass import i18n
     from multipass.app import start

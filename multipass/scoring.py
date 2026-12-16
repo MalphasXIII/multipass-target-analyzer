@@ -1,5 +1,8 @@
 """Notation et statistiques. Coordonnées en mm, x vers la droite, y vers le haut."""
 import math
+
+import cv2
+import numpy as np
 from statistics import mean, median, pstdev, stdev
 
 from . import vision
@@ -52,6 +55,45 @@ def direction(x, y):
     return tr("{v} à {h}", v=v, h=h)
 
 
+def _min_ellipse(pts, tol=1e-7):
+    """Plus petite ellipse contenant tous les points (Khachiyan). Renvoie (centre, demi-axes a >= b, angle en degrés)."""
+    P = np.asarray(pts, float)
+    n = len(P)
+    Q = np.vstack([P.T, np.ones(n)])
+    u = np.full(n, 1 / n)
+    for _ in range(1000):
+        X = Q @ np.diag(u) @ Q.T
+        M = np.einsum("ij,ji->i", Q.T @ np.linalg.inv(X), Q)
+        j = int(M.argmax())
+        step = (M[j] - 3) / (3 * (M[j] - 1))
+        if step < tol:
+            break
+        u = (1 - step) * u
+        u[j] += step
+    c = P.T @ u
+    A = np.linalg.inv(P.T @ np.diag(u) @ P - np.outer(c, c)) / 2
+    w, v = np.linalg.eigh(A)                    # valeurs propres croissantes : la première donne le grand axe
+    return c, 1 / np.sqrt(w), math.degrees(math.atan2(v[1, 0], v[0, 0])) % 180
+
+
+def group(shots, caliber=4.5):
+    """Groupement : plus petit cercle et plus petite ellipse contenant tous les plombs, bord des plombs compris.
+    Diamètres en mm, surfaces en mm², angle du grand axe depuis l'horizontale vers le haut."""
+    if len(shots) < 2:
+        return None
+    (cx, cy), r = cv2.minEnclosingCircle(np.array(shots, np.float32))
+    d = 2 * r + caliber
+    out = {"cercle": {"cx": cx, "cy": cy, "d": d, "aire": math.pi * d * d / 4}, "ellipse": None}
+    if len(shots) >= 3:
+        try:
+            c, (a, b), angle = _min_ellipse(shots)
+            d1, d2 = 2 * a + caliber, 2 * b + caliber
+            out["ellipse"] = {"cx": c[0], "cy": c[1], "d1": d1, "d2": d2, "angle": angle, "aire": math.pi * d1 * d2 / 4}
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError):
+            pass                                  # plombs alignés : pas d'ellipse
+    return out
+
+
 def stats(shots, caliber=4.5, distance=10.0, side=140.0):
     """shots : liste de (x, y)."""
     n = len(shots)
@@ -69,7 +111,8 @@ def stats(shots, caliber=4.5, distance=10.0, side=140.0):
     out = {"n": n, "mx": mx, "my": my, "derive": drift, "cadran": clock(mx, my),
            "direction": direction(mx, my), "significative": significant,
            "mrad": mean(dev), "r50": r50, "extreme": spread, "sx": sx, "sy": sy,
-           "ecartes": [i for i, d in enumerate(dev) if n > 4 and d > 2.5 * r50]}
+           "ecartes": [i for i, d in enumerate(dev) if n > 4 and d > 2.5 * r50],
+           "groupe": group(shots, caliber)}
     for face in FACES:
         sc = [score(x, y, face, caliber, distance, side) for x, y in shots]
         centred = [score(x - mx, y - my, face, caliber, distance, side) for x, y in shots]

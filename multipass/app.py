@@ -402,8 +402,22 @@ class Window(QMainWindow):
             self.fields[key] = s
             form.addWidget(s)
         v.addLayout(form)
+        body = QHBoxLayout()
+        pick = QVBoxLayout()
+        pick.addWidget(QLabel(tr("Cartons du groupement")))
+        self.rlist = QListWidget()
+        self.rlist.itemChanged.connect(lambda _: self.report_picked())
+        pick.addWidget(self.rlist, 1)
+        for text, on in ((tr("Toutes"), True), (tr("Aucune"), False)):
+            self.button(pick, text, lambda o=on: self.report_all(o))
+        box = QWidget()
+        box.setLayout(pick)
+        box.setFixedWidth(190)
+        body.addWidget(box)
         self.report = QTextBrowser()
-        v.addWidget(self.report)
+        body.addWidget(self.report, 1)
+        v.addLayout(body, 1)
+        self.report_off, self.report_sid = set(), None
         self.button(v, tr("Exporter en PDF…"), self.export_pdf)
         return w
 
@@ -741,15 +755,47 @@ class Window(QMainWindow):
     def refresh_views(self):
         tab = self.tabs.currentIndex()
         if tab == 1:
-            if self.sid:
-                self.report.setDocument(report.build(self.store, self.sid))
-                self._doc = self.report.document()
-            else:
-                self.report.clear()
+            self.fill_report_cards()
+            self.show_report()
         elif tab == 2:
             self.show_cumulated()
         elif tab == 3:
             self.progress.setPixmap(self.progress_image())
+
+    def fill_report_cards(self):
+        if self.sid != self.report_sid:
+            self.report_off, self.report_sid = set(), self.sid
+        self.rlist.blockSignals(True)
+        self.rlist.clear()
+        for n, c in enumerate(self.store.cards(self.sid) if self.sid else [], 1):
+            it = QListWidgetItem(f"{tr('Carton')} {n} · {report.when(c['prise'], '%H:%M')}")
+            it.setData(Qt.UserRole, c["id"])
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked if c["id"] in self.report_off else Qt.Checked)
+            self.rlist.addItem(it)
+        self.rlist.blockSignals(False)
+
+    def report_only(self):
+        return None if not self.report_off else {c["id"] for c in self.store.cards(self.sid)} - self.report_off
+
+    def show_report(self):
+        if not self.sid:
+            self.report.clear()
+            return
+        bar = self.report.verticalScrollBar()
+        keep = bar.value()
+        self.report.setDocument(report.build(self.store, self.sid, only=self.report_only()))
+        self._doc = self.report.document()
+        self.report.verticalScrollBar().setValue(keep)
+
+    def report_picked(self):
+        self.report_off = {self.rlist.item(i).data(Qt.UserRole) for i in range(self.rlist.count())
+                           if self.rlist.item(i).checkState() != Qt.Checked}
+        self.show_report()
+
+    def report_all(self, on):
+        for i in range(self.rlist.count()):
+            self.rlist.item(i).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
     def progress_image(self):
         rows = [(s, self.store.analyse(s["id"])[0]) for s in reversed(self.store.sessions())]
@@ -774,7 +820,7 @@ class Window(QMainWindow):
         name = tr("Compte rendu {date}.pdf", date=report.when(self.store.session(self.sid)["debut"], "%Y-%m-%d"))
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), name, "PDF (*.pdf)")
         if path:
-            report.export_pdf(self.store, self.sid, path)
+            report.export_pdf(self.store, self.sid, path, self.report_only())
 
     def export_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), "tirs.csv", "CSV (*.csv)")

@@ -1,5 +1,6 @@
 """Compte rendu de séance (HTML affichable et exportable en PDF)."""
 import html
+import math
 from datetime import datetime
 
 from PySide6.QtCore import QMarginsF, QPointF, QSizeF, Qt, QUrl
@@ -7,6 +8,16 @@ from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, 
 
 from . import doublons, draw, scoring, vision
 from .i18n import tr
+
+
+ARROWS = "↑↗→↘↓↙←↖"
+
+
+def arrow(x, y):
+    """Flèche de la direction du plomb par rapport au centre (haut de la cible = ↑)."""
+    if math.hypot(x, y) < 0.05:
+        return "•"
+    return ARROWS[round((math.degrees(math.atan2(x, y)) % 360) / 45) % 8]
 
 
 def when(iso, fmt="%d/%m/%Y %H:%M"):
@@ -27,11 +38,15 @@ def card_image(store, card, caliber=4.5):
     return img
 
 
-def build(store, sid, width=680):
+def build(store, sid, width=680, only=None):
     """Renvoie un QTextDocument."""
     s = store.session(sid)
     st, series, shots = store.analyse(sid)
     cards = store.cards(sid)
+    num = {c_["id"]: n for n, c_ in enumerate(cards, 1)}
+    chosen = [x for x in series if only is None or x["carton_id"] in only]
+    cshots = [p for x in chosen for p in x["points"]]
+    cst = scoring.stats(cshots, s["calibre"], s["distance"], s["cote"]) if cshots else None
     doc = QTextDocument()
 
     def res(name, image):
@@ -84,13 +99,45 @@ def build(store, sid, width=680):
         values = " ".join(f"{scoring.score(x, y, 'issf', s['calibre'], s['distance'], s['cote'])[1]:.1f}" for x, y in se["points"])
         out.append(row([n, when(se["prise"], "%H:%M"), values, se["carton"]["total"], se["issf"]["total"],
                         f"{se['issf']['dec']:.1f}", total]))
-    out += ["</table>", f"<h2 style='page-break-before:always'>{tr('Groupement et dérive')}</h2>",
-            f"<p><img src='{res('plot', draw.plot(shots, st, caliber=s['calibre'], side=s['cote']))}' width='460' height='460'><br>"
-            f"<i>{tr('Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50).')}</i></p>", table,
-            row([tr("Point moyen X"), tr("Point moyen Y"), tr("Dérive"), tr("Rayon moyen"), "R50", tr("Écart extrême"), "σ X / σ Y"], "th"),
-            row([f"{st['mx']:+.1f} mm", f"{st['my']:+.1f} mm", tr("{drift:.1f} mm à {clock}", drift=st["derive"], clock=st["cadran"]),
-                 f"{st['mrad']:.1f} mm", f"{st['r50']:.1f} mm", f"{st['extreme']:.1f} mm",
-                 f"{st['sx']:.1f} / {st['sy']:.1f}"]), "</table>"]
+    def drift_rows(t):
+        return [table, row([tr("Point moyen X"), tr("Point moyen Y"), tr("Dérive"), tr("Rayon moyen"), "R50", tr("Écart extrême"),
+                            "σ X / σ Y"], "th"),
+                row([f"{t['mx']:+.1f} mm", f"{t['my']:+.1f} mm", tr("{drift:.1f} mm à {clock}", drift=t["derive"], clock=t["cadran"]),
+                     f"{t['mrad']:.1f} mm", f"{t['r50']:.1f} mm", f"{t['extreme']:.1f} mm", f"{t['sx']:.1f} / {t['sy']:.1f}"]),
+                "</table>"]
+
+    def group_rows(t):
+        g = t["groupe"]
+        if not g:
+            return []
+        el = g["ellipse"]
+        dash = "–"
+        return [table, row([tr("Cercle englobant Ø"), tr("Surface du cercle"), tr("Ellipse D1 × D2"), tr("Angle de l'ellipse"),
+                            tr("Surface de l'ellipse")], "th"),
+                row([f"{g['cercle']['d']:.1f} mm", f"{g['cercle']['aire']:.0f} mm²",
+                     f"{el['d1']:.1f} × {el['d2']:.1f} mm" if el else dash, f"{el['angle']:.0f}°" if el else dash,
+                     f"{el['aire']:.0f} mm²" if el else dash]), "</table>"]
+
+    out += ["</table>", f"<h2 style='page-break-before:always'>{tr('Groupement et dérive')}</h2>"]
+    if not cst:
+        out.append(f"<p>{tr('Aucun carton sélectionné.')}</p>")
+    else:
+        if len(chosen) < len(series):
+            out.append("<p>" + tr("Cartons cumulés : {list}", list=", ".join(str(num[x["carton_id"]]) for x in chosen)) + "</p>")
+        out += [f"<p><img src='{res('plot', draw.plot(cshots, cst, caliber=s['calibre'], side=s['cote'], extent=True))}' "
+                f"width='460' height='460'><br><i>{tr('Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50). Cercle vert : plus petit cercle contenant tous les plombs. Ellipse violette : plus petite ellipse les contenant tous (angle depuis l’horizontale, vers le haut). Les dimensions incluent le diamètre du plomb.')}</i></p>"]
+        out += drift_rows(cst) + ["<br>"] + group_rows(cst)
+    out += [f"<h2 style='page-break-before:always'>{tr('Détail par carton')}</h2>"]
+    for se in series:
+        n = num[se["carton_id"]]
+        out += [f"<h3>{tr('Carton')} {n} — {when(se['prise'], '%H:%M')}</h3>"] + drift_rows(se) + ["<br>"] + group_rows(se)
+        out += ["<ul>"] + [f"<li>{e(a)}</li>" for a in scoring.advice(se, [se])] + ["</ul>", table,
+                row(["#", tr("Carton"), "ISSF", tr("Direction"), tr("Distance au centre")], "th")]
+        for k_, (x, y) in enumerate(se["points"], 1):
+            out.append(row([k_, f"{scoring.score(x, y, 'carton', s['calibre'], s['distance'], s['cote'])[1]:.1f}",
+                            f"{scoring.score(x, y, 'issf', s['calibre'], s['distance'], s['cote'])[1]:.1f}",
+                            f"{arrow(x, y)} {scoring.clock(x, y)}", f"{math.hypot(x, y):.1f} mm"]))
+        out.append("</table>")
     out += [f"<h2>{tr('Analyse')}</h2><ul>"] + [f"<li>{e(a)}</li>" for a in scoring.advice(st, series)] + ["</ul>"]
     out += [f"<h2>{tr('Répartition des valeurs (carton)')}</h2>", table,
             row(["0"] + [str(v) for v in range(1, 11)], "th"), row(c["histo"]), "</table>"]
@@ -114,11 +161,11 @@ def build(store, sid, width=680):
     return doc
 
 
-def export_pdf(store, sid, path):
+def export_pdf(store, sid, path, only=None):
     w = QPdfWriter(str(path))
     w.setPageSize(QPageSize(QPageSize.A4))
     w.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
     w.setResolution(96)
-    doc = build(store, sid)
+    doc = build(store, sid, only=only)
     doc.setPageSize(QSizeF(w.width(), w.height()))
     doc.print_(w)

@@ -70,6 +70,14 @@ Les photos d'une même journée forment une séance. « Scinder au carton choisi
 suivants dans une nouvelle séance ; « Fusionner avec la précédente » fait l'inverse. À l'import, une photo
 rejoint la séance du jour la plus proche en heure. Dans « Impacts cumulés », cocher les séances à réunir.
 
+## Compte rendu
+
+Un bloc par carton : point moyen, dérive, R50, analyse, puis chaque plomb avec sa valeur, sa direction
+(flèche et heure, 12 h = haut) et sa distance au centre. « Groupement et dérive » cumule les cartons cochés
+dans la liste à gauche ; le PDF suit cette sélection. Le groupement donne le plus petit **cercle** contenant
+tous les plombs (Ø et surface) et la plus petite **ellipse** (D1, D2, angle du grand axe depuis l'horizontale,
+surface). Dimensions bord des plombs compris ; surfaces en mm².
+
 ## Détection multipasse
 
 Quatre analyses indépendantes proposent des centres d'impact sur la photo redressée :
