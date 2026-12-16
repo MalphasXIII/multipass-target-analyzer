@@ -94,11 +94,11 @@ def build(store, sid, width=680, only=None):
                 seen.add(pair)
                 out.append(sheets.callout([f"<b>{e(tr('Carton {n} — {what}.', n=n, what=doublons.describe(store, hit)))}</b>"], "bad"))
     marks = [r for c_ in cards for r in store.shots(c_["id"])]
-    auto = [r["confiance"] for r in marks if r["confiance"] is not None]
+    auto = [r["confiance"] for r in marks if not r["manuel"] and r["confiance"] is not None]
     if auto:
         out.append(sheets.callout([tr("Détection multipasse : {auto} impact(s) automatique(s), confiance moyenne {mean:.0%}, {check} à "
-                                      "vérifier ; {manual} sans note (saisie manuelle).", auto=len(auto), mean=sum(auto) / len(auto),
-                                      check=sum(r["douteux"] for r in marks), manual=len(marks) - len(auto))], "info"))
+                                      "vérifier ; {manual} saisi(s) à la main (confiance 100 %).", auto=len(auto), mean=sum(auto) / len(auto),
+                                      check=sum(r["douteux"] for r in marks), manual=sum(r["manuel"] for r in marks))], "info"))
     if any(c_["source_date"] != "photo" for c_ in cards):
         out.append(sheets.callout([tr("Certaines heures viennent de la date du fichier, pas de la prise de vue.")], "warn"))
     if not st:
@@ -136,11 +136,9 @@ def build(store, sid, width=680, only=None):
         card = store.card(se["carton_id"])
         photo = card_image(store, card, s["calibre"], se)
         img(f"card{card['id']}", sheets.card_page(photo, se, s, n, when(se["prise"], "%H:%M"), None))
-        out.append(sheets.callout([f"• {e(a)}" for a in scoring.advice(se, [se])], "info"))
     img("histo", sheets.histogram(tr("Répartition des valeurs (carton)"), c_["histo"]))
     out.append(gap)
     out.append(f"<p style='margin:0; font-size:15pt; font-weight:bold; color:#14213d'>{tr('Analyse')}</p>")
-    out.append(sheets.callout([f"• {e(a)}" for a in scoring.advice(st, series)], "info"))
     if s["notes"]:
         out.append(f"<p style='margin:0; font-size:15pt; font-weight:bold; color:#14213d'>{tr('Notes')}</p>")
         out.append(sheets.callout([e(s["notes"])], "info"))

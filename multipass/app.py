@@ -617,7 +617,7 @@ class Window(QMainWindow):
             for i, r in enumerate(rows, 1):
                 a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                 b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
-                conf = tr("sans note") if r["confiance"] is None else tr("confiance {c:.0%}", c=r["confiance"])
+                conf = tr("confiance {c:.0%}", c=r["confiance"] if r["confiance"] is not None else 1.0) + (" " + tr("(manuel)") if r["manuel"] else "")
                 line = f"{i}. {a[1]:.1f} · ISSF {b[1]:.1f} · {conf}"
                 lines.append(f"<span style='color:#d97706'>{line}</span>" if r["douteux"] else line)
         geom = json.loads(c["geom"])

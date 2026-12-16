@@ -68,6 +68,15 @@ def main():
     conf = [r["confiance"] for r in store.shots(window.cid)]
     print("confiance :", " ".join(f"{c:.0%}" for c in conf))
     assert all(0 < c <= 1 for c in conf)
+    sid0 = store.shots(window.cid)[0]["id"]
+    store.move_shot(window.cid, sid0, 1.0, 1.0)
+    new = store.add_shot(window.cid, 2.0, 2.0)
+    byid = {r["id"]: r for r in store.shots(window.cid)}
+    assert byid[sid0]["confiance"] == 1.0 and byid[sid0]["manuel"]
+    assert byid[new]["confiance"] == 1.0 and byid[new]["manuel"]
+    assert not any(r["manuel"] for i, r in byid.items() if i not in (sid0, new))
+    store.delete_shot(new)
+    store.restore(window.cid, store.snapshot(window.cid))
 
     canvas, n = window.canvas, len(found)
     canvas.mode = "add"

@@ -126,7 +126,7 @@ TEXTS = {
     "Carton : <b>{total}</b> ({dec:.1f})": ("Card: <b>{total}</b> ({dec:.1f})", "कार्ड: <b>{total}</b> ({dec:.1f})"),
     "Éq. ISSF : <b>{total}</b> ({dec:.1f})": ("ISSF eq.: <b>{total}</b> ({dec:.1f})", "ISSF तुल्य: <b>{total}</b> ({dec:.1f})"),
     "Dérive : {drift:.1f} mm à {clock}": ("Offset: {drift:.1f} mm at {clock}", "विचलन: {drift:.1f} मिमी, {clock} दिशा"),
-    "sans note": ("manual", "हाथ से जोड़ा"),
+    "(manuel)": ("(manual)", "(हाथ से)"),
     "confiance {c:.0%}": ("confidence {c:.0%}", "विश्वास {c:.0%}"),
     "Calibrage degré 2 : {a:.2f} → {b:.2f} mm": ("Degree-2 calibration: {a:.2f} → {b:.2f} mm", "द्विघात कैलिब्रेशन: {a:.2f} → {b:.2f} मिमी"),
     "Centre sur la photo : {x:.0f} × {y:.0f} px": ("Centre on photo: {x:.0f} × {y:.0f} px", "फ़ोटो में केंद्र: {x:.0f} × {y:.0f} px"),
@@ -203,7 +203,7 @@ TEXTS = {
     "Séance vide.": ("Empty session.", "खाली सत्र।"),
     "Provisoire : {n} carton(s) non validé(s).": ("Provisional: {n} card(s) not validated.", "अस्थायी: {n} कार्ड की पुष्टि बाकी।"),
     "Carton {n} — {what}.": ("Card {n} — {what}.", "कार्ड {n} — {what}।"),
-    "Détection multipasse : {auto} impact(s) automatique(s), confiance moyenne {mean:.0%}, {check} à vérifier ; {manual} sans note (saisie manuelle).":
+    "Détection multipasse : {auto} impact(s) automatique(s), confiance moyenne {mean:.0%}, {check} à vérifier ; {manual} saisi(s) à la main (confiance 100 %).":
         ("Multipass detection: {auto} automatic shot(s), mean confidence {mean:.0%}, {check} to check; {manual} added by hand.",
          "मल्टीपास पहचान: {auto} स्वचालित निशाने, औसत विश्वास {mean:.0%}, {check} जाँचने योग्य; {manual} हाथ से जोड़े।"),
     "Certaines heures viennent de la date du fichier, pas de la prise de vue.":

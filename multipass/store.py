@@ -2,9 +2,11 @@
 import csv
 import hashlib
 import json
+import math
 import os
 import shutil
 import sqlite3
+import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -13,7 +15,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import detection, scoring, vision
+from . import ENGINE, __version__, detection, scoring, vision
 from .i18n import tr
 
 try:
@@ -33,7 +35,25 @@ CREATE TABLE IF NOT EXISTS carton(
 CREATE TABLE IF NOT EXISTS impact(
   id INTEGER PRIMARY KEY, carton_id INTEGER NOT NULL REFERENCES carton(id) ON DELETE CASCADE,
   x REAL, y REAL, douteux INTEGER DEFAULT 0, confiance REAL);
+CREATE TABLE IF NOT EXISTS rapport(
+  id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL, cree TEXT NOT NULL, moteur TEXT, format TEXT, empreinte TEXT);
 CREATE TABLE IF NOT EXISTS distinct_pair(a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY(a, b));
+"""
+
+
+TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS session_init AFTER INSERT ON session WHEN NEW.uid IS NULL BEGIN
+  UPDATE session SET uid=lower(hex(randomblob(6))), cree=datetime('now','localtime'),
+    modifie=datetime('now','localtime') WHERE id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS impact_i AFTER INSERT ON impact BEGIN
+  UPDATE session SET modifie=datetime('now','localtime') WHERE id=(SELECT session_id FROM carton WHERE id=NEW.carton_id); END;
+CREATE TRIGGER IF NOT EXISTS impact_u AFTER UPDATE ON impact BEGIN
+  UPDATE session SET modifie=datetime('now','localtime') WHERE id=(SELECT session_id FROM carton WHERE id=NEW.carton_id); END;
+CREATE TRIGGER IF NOT EXISTS impact_d AFTER DELETE ON impact BEGIN
+  UPDATE session SET modifie=datetime('now','localtime') WHERE id=(SELECT session_id FROM carton WHERE id=OLD.carton_id); END;
+CREATE TRIGGER IF NOT EXISTS carton_u AFTER UPDATE ON carton BEGIN
+  UPDATE session SET modifie=datetime('now','localtime') WHERE id=NEW.session_id; END;
 """
 
 
@@ -104,6 +124,19 @@ class Store:
         self.db.executescript(SCHEMA)
         if "confiance" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
             self.run("ALTER TABLE impact ADD COLUMN confiance REAL")      # bases antérieures
+        if "manuel" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
+            self.run("ALTER TABLE impact ADD COLUMN manuel INTEGER DEFAULT 0")
+            # avant : un impact sans note était un impact déplacé ou ajouté à la main
+            self.run("UPDATE impact SET manuel=1, confiance=1.0 WHERE confiance IS NULL")
+        have = [r["name"] for r in self.q("PRAGMA table_info(session)")]
+        for col in ("uid TEXT", "cree TEXT", "modifie TEXT", "lieu TEXT DEFAULT ''"):
+            if col.split()[0] not in have:
+                self.run(f"ALTER TABLE session ADD COLUMN {col}")
+        self.db.executescript(TRIGGERS)
+        with self.db:
+            for r in self.q("SELECT id, debut FROM session WHERE uid IS NULL"):
+                self.db.execute("UPDATE session SET uid=?, cree=?, modifie=? WHERE id=?",
+                                (uuid.uuid4().hex[:12], r["debut"], r["debut"], r["id"]))
 
     def q(self, sql, *args):
         return self.db.execute(sql, args).fetchall()
@@ -218,31 +251,33 @@ class Store:
     def shots(self, cid):
         k = self.scale(cid)
         return [{"id": r["id"], "x": r["x"] * k, "y": r["y"] * k, "douteux": r["douteux"],
-                 "confiance": r["confiance"]}
+                 "confiance": r["confiance"], "manuel": bool(r["manuel"])}
                 for r in self.q("SELECT * FROM impact WHERE carton_id=? ORDER BY id", cid)]
 
     def add_shot(self, cid, x, y):
         k = self.scale(cid)
-        return self.run("INSERT INTO impact(carton_id,x,y) VALUES(?,?,?)", cid, x / k, y / k)
+        return self.run("INSERT INTO impact(carton_id,x,y,confiance,manuel) VALUES(?,?,?,1.0,1)", cid, x / k, y / k)
 
     def move_shot(self, cid, shot_id, x, y):
         k = self.scale(cid)
-        self.run("UPDATE impact SET x=?, y=?, douteux=0, confiance=NULL WHERE id=?", x / k, y / k, shot_id)
+        self.run("UPDATE impact SET x=?, y=?, douteux=0, confiance=1.0, manuel=1 WHERE id=?", x / k, y / k, shot_id)
 
     def delete_shot(self, shot_id):
         self.run("DELETE FROM impact WHERE id=?", shot_id)
 
     def snapshot(self, cid):
-        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux,confiance FROM impact WHERE carton_id=?", cid)]
+        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux,confiance,manuel FROM impact WHERE carton_id=?", cid)]
 
     def restore(self, cid, rows):
         with self.db:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
-            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux,confiance) VALUES(?,?,?,?,?,?)", rows)
+            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux,confiance,manuel) VALUES(?,?,?,?,?,?,?)", rows)
 
     def set(self, table, rowid, field, value):
         assert table in ("session", "carton") and field.isidentifier()
         self.run(f"UPDATE {table} SET {field}=? WHERE id=?", value, rowid)
+        if table == "session":
+            self.run("UPDATE session SET modifie=datetime('now','localtime') WHERE id=?", rowid)
 
     def photo_shape(self, card, geom):
         """Dimensions de la photo telle qu'importée (l'archive est plus petite)."""
@@ -329,14 +364,48 @@ class Store:
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
             w.writerow(["seance", "carton", "prise", "essai", "x_mm", "y_mm", "points", "decimal", "points_issf", "decimal_issf",
-                        "confiance"])
+                        "confiance", "manuel"])
             for s in self.sessions():
                 for c in self.cards(s["id"]):
                     for r in self.shots(c["id"]):
                         a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                         b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
                         w.writerow([s["id"], c["id"], c["prise"], c["essai"], f"{r['x']:.2f}", f"{r['y']:.2f}", a[0], a[1], b[0], b[1],
-                                    "" if r["confiance"] is None else f"{r['confiance']:.2f}"])
+                                    "" if r["confiance"] is None else f"{r['confiance']:.2f}", int(r["manuel"])])
+
+    def next_report_version(self, sid):
+        return (self.q("SELECT max(version) FROM rapport WHERE session_id=?", sid)[0][0] or 0) + 1
+
+    def log_report(self, sid, fmt, path):
+        """Enregistre une version du rapport : numéro, date, moteur, empreinte du fichier produit."""
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+        return self.run("INSERT INTO rapport(session_id,version,cree,moteur,format,empreinte) VALUES(?,?,?,?,?,?)",
+                        sid, self.next_report_version(sid), datetime.now().isoformat(timespec="seconds"),
+                        __version__, fmt, digest)
+
+    def export_json(self, path):
+        data = {"logiciel": "Multipass Target Analyzer", "version": __version__, "moteur": ENGINE,
+                "export": datetime.now().isoformat(timespec="seconds"), "seances": []}
+        for s in self.sessions():
+            st, series, _ = self.analyse(s["id"])
+            ses = {k: s[k] for k in s.keys()}
+            ses["statistiques"] = None if not st else {
+                k: st[k] for k in ("n", "mx", "my", "derive", "cadran", "conf", "mrad", "r50", "extreme", "sx", "sy", "groupe",
+                                   "carton", "issf")}
+            ses["rapports"] = [dict(r) for r in self.q("SELECT version, cree, moteur, format, empreinte FROM rapport "
+                                                        "WHERE session_id=? ORDER BY version", s["id"])]
+            ses["cartons"] = []
+            for c in self.cards(s["id"]):
+                card = {k: c[k] for k in ("id", "sha", "prise", "source_date", "attendus", "essai", "valide", "note")}
+                card["impacts"] = []
+                for r in self.shots(c["id"]):
+                    a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
+                    b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
+                    card["impacts"].append({"x_mm": round(r["x"], 3), "y_mm": round(r["y"], 3), "confiance": r["confiance"], "manuel": r["manuel"],
+                                            "carton": a[1], "issf": b[1], "distance_centre_mm": round(math.hypot(r["x"], r["y"]), 2)})
+                ses["cartons"].append(card)
+            data["seances"].append(ses)
+        Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
 
     def backup(self, path):
         self.db.commit()

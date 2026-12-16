@@ -107,9 +107,11 @@ def stats(shots, caliber=4.5, distance=10.0, side=140.0):
     spread = max((math.dist(a, b) for i, a in enumerate(shots) for b in shots[i + 1:]), default=0.0)
     sx, sy = (pstdev(xs), pstdev(ys)) if n > 1 else (0.0, 0.0)
     # incertitude sur le point moyen : en dessous, la dérive n'est pas démontrée
-    significant = n > 2 and (abs(mx) > 2 * stdev(xs) / math.sqrt(n) or abs(my) > 2 * stdev(ys) / math.sqrt(n))
+    # cercle de confiance du point moyen : ≈ 2σ/√n, σ étant l'écart-type par axe (moyenne quadratique des deux axes)
+    conf = 2 * math.hypot(stdev(xs), stdev(ys)) / math.sqrt(2 * n) if n > 2 else None
+    significant = conf is not None and drift > conf
     out = {"n": n, "mx": mx, "my": my, "derive": drift, "cadran": clock(mx, my),
-           "direction": direction(mx, my), "significative": significant,
+           "direction": direction(mx, my), "significative": significant, "conf": conf,
            "mrad": mean(dev), "r50": r50, "extreme": spread, "sx": sx, "sy": sy,
            "ecartes": [i for i, d in enumerate(dev) if n > 4 and d > 2.5 * r50],
            "groupe": group(shots, caliber)}
@@ -121,35 +123,4 @@ def stats(shots, caliber=4.5, distance=10.0, side=140.0):
                      "moy": mean(s[1] for s in sc),
                      "centre_dec": round(sum(s[1] for s in centred), 1),
                      "histo": [sum(s[0] == v for s in sc) for v in range(11)]}
-    return out
-
-
-def advice(st, series):
-    """Constats tirés des chiffres. series : liste de stats par carton, dans l'ordre."""
-    if not st:
-        return []
-    out = []
-    if st["n"] < 10:
-        out.append(tr("Moins de 10 impacts : les tendances ne sont pas fiables."))
-    if st["significative"] and st["derive"] > 2:
-        out.append(tr("Dérive réelle de {drift:.1f} mm vers le {dir} ({clock}). Pour recentrer, déplace les impacts de "
-                      "{x:.0f} mm vers la {h} et {y:.0f} mm vers le {v} (réglage des organes de visée ou de la prise de visée).",
-                      drift=st["derive"], dir=st["direction"], clock=st["cadran"], x=abs(st["mx"]), y=abs(st["my"]),
-                      h=tr("gauche" if st["mx"] > 0 else "droite"), v=tr("bas" if st["my"] > 0 else "haut")))
-    else:
-        out.append(tr("Pas de dérive démontrée : le point moyen reste dans le bruit du groupement. Ne touche pas à la visée."))
-    gain = st["carton"]["centre_dec"] - st["carton"]["dec"]
-    out.append(tr("Groupement recentré : {gain:+.1f} points sur le carton. ", gain=gain)
-               + tr("Le réglage est le premier levier." if gain > .5 * st["n"] else "Le levier est la dispersion, pas le réglage."))
-    if st["sy"] > 1.35 * st["sx"]:
-        out.append(tr("Dispersion surtout verticale (σ {a:.1f} mm contre {b:.1f} mm).", a=st["sy"], b=st["sx"]))
-    elif st["sx"] > 1.35 * st["sy"]:
-        out.append(tr("Dispersion surtout horizontale (σ {a:.1f} mm contre {b:.1f} mm).", a=st["sx"], b=st["sy"]))
-    if len(series) >= 4:
-        k = len(series) // 2
-        a = mean(s["carton"]["moy"] for s in series[:k])
-        b = mean(s["carton"]["moy"] for s in series[-k:])
-        out.append(tr("Première moitié de séance : {a:.2f} points par plomb ; dernière moitié : {b:.2f} ({d:+.2f}).", a=a, b=b, d=b - a))
-    if st["ecartes"]:
-        out.append(tr("{n} impact(s) isolé(s), loin du groupement (lâchers ratés probables).", n=len(st["ecartes"])))
     return out

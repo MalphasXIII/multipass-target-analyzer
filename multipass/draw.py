@@ -69,6 +69,10 @@ def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(BLUE, 3, Qt.DashLine))
         p.drawEllipse(m, st["r50"] * k, st["r50"] * k)
+        if st.get("conf"):
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(212, 155, 53), 3, Qt.DashLine))
+            p.drawEllipse(m, st["conf"] * k, st["conf"] * k)
         g = st.get("groupe") if extent else None
         if g:
             p.setPen(QPen(QColor(0, 160, 70), 3, Qt.DotLine))
