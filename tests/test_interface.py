@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from multipass import app as A, extras, i18n, store as st, theme
@@ -55,6 +56,21 @@ c.save()
 assert s.crop(cid)[0] == 0.1
 extras.CropDialog(s, cid).reset()
 assert s.crop(cid) is None
+
+# navigation latérale synchronisée, apparence et densité
+w = A.Window(s)
+w.nav.setCurrentRow(6)
+assert w.tabs.currentIndex() == 6 and not w.tabs.tabBar().isVisible()
+w.tabs.setCurrentIndex(2)
+assert w.nav.item(w.nav.currentRow()).data(Qt.UserRole) == 2
+w.set_appearance("light")
+assert theme.mode == "light" and theme.is_dark() is False
+QApplication.instance().window.set_density("compact")
+assert theme.density == "compact"
+w2 = QApplication.instance().window
+w2.set_appearance("dark")
+w2.close()
+assert w2.empty is not None
 
 # export PDF tel que le bouton l'appelle (régression : options transmises)
 s.set("carton", cid, "valide", 1)

@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 2.2.0 — refonte graphique « Midnight Gold »
+- Jetons de design uniques (`tokens.py`) : thèmes sombre et clair « Porcelain », mode système, trois densités (compact, standard, confort), grille de 4 pt, rayons, échelle typographique ; contrastes AA vérifiés par test.
+- Barre latérale de navigation avec icônes vectorielles au trait, rubrique Séances avec recherche et état vide, actions secondaires regroupées dans un menu.
+- Boutons à variantes : principal (or), secondaire, tertiaire, destructif, lien ; états survol, appui, focus, désactivé.
+- Menus macOS natifs (Fichier, Édition, Présentation, Aide), apparence et densité modifiables, fenêtre À propos, taille et position de fenêtre mémorisées.
+- Identité : logo à trois passes décalées, icône d'application (`assets/`), installeur macOS avec icône.
+- Rapport : titre « Compte rendu de séance » dans la langue de l'interface ; palette papier alignée sur les jetons.
+- Non fait : animations de transition, VoiceOver, SF Symbols (remplacés par des icônes propres), prise en charge de la réduction des animations.
+
 ## 2.1.0 — balistique, fiche de séance, événements
 - Mesures : R95, CEP50 (= R50), σ radial, score potentiel si centré ; corrections de tourelle en mm, MIL, MOA et clics (valeur du clic réglable), avec sens (gauche/droite, haut/bas).
 - Fiche de séance : arme, optique, zérotage, munition, lot, vitesse initiale, coefficient balistique (G1/G7), vent, température, luminosité, ressenti, champs personnalisés ; compteur de coups par arme et repère d'évolution du R50.

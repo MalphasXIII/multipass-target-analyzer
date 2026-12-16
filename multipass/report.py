@@ -298,7 +298,7 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True, options
              date=when(s["debut"], "%d/%m/%Y"), dist=s["distance"], cal=s["calibre"], side=s["cote"])
 
     # ---------- 01 synthèse ----------
-    B(pages.title_block("MULTIPASS TARGET ANALYZER", f"V{__version__}", "Session Analysis Report", sub, did, long_date(s["debut"])))
+    B(pages.title_block("MULTIPASS TARGET ANALYZER", f"V{__version__}", tr("Compte rendu de séance"), sub, did, long_date(s["debut"])))
     B(pages.kpi_row([(tr("Images"), str(D["imported"]), "", ""), (tr("Cartons détaillés"), str(len(D["used"])), "", ""),
                      (tr("Validation humaine"), pct(D["validated"] / D["imported"] if D["imported"] else None), "",
                       tr("{a} / {b} cartons validés", a=D["validated"], b=D["imported"]))], 18))
@@ -339,7 +339,7 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True, options
 
 
     def done():
-        return pages.Doc(blocks, "Session Analysis Report", did, tr("Session {uid} · {date}", uid=s["uid"] or ND, date=when(s["debut"], "%d/%m/%Y")),
+        return pages.Doc(blocks, tr("Compte rendu de séance"), did, tr("Session {uid} · {date}", uid=s["uid"] or ND, date=when(s["debut"], "%d/%m/%Y")),
                          f"Multipass Target Analyzer v{__version__}")
 
     if mode == "short" and st:
@@ -608,6 +608,6 @@ def export_pdf(store, sid, path, only=None, mode="full", annex=True, options=Non
     """PDF vectoriel en thème impression ; enregistre une version du rapport dans la base."""
     doc = build(store, sid, only=only, theme="print", mode=mode, annex=annex, options=options)
     s = store.session(sid)
-    doc.pdf(path, title=f"Session Analysis Report {doc_id(s)}")
+    doc.pdf(path, title=f"{tr('Compte rendu de séance')} {doc_id(s)}")
     store.log_report(sid, "pdf " + ("synthétique" if mode == "short" else "complet"), path)
     return len(doc)

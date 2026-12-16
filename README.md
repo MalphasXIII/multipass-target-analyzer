@@ -67,6 +67,7 @@ Fausses couleurs, niveaux automatiques, histogramme, zoom.
 - 🗜️ **Archivage léger** : environ 100 Ko par carton validé (ou conserve l'original, au choix)
 - 🛟 **Données protégées** : corbeille, sauvegarde vérifiée par empreintes, restauration contrôlée, migrations avec copie préalable, diagnostic
 - 🔒 **Rien ne sort de ta machine** : ni compte, ni cloud
+- 🎨 **Interface soignée** : thèmes sombre, clair et système, trois densités, barre latérale, menus macOS ([design](docs/DESIGN.md))
 - 🎯 **Balistique** : R50/CEP50, R95, σ radial, score si centré, corrections de tourelle (mm, MIL, MOA, clics)
 - 📓 **Fiche de séance** (arme, optique, munition, météo, ressenti, champs perso), **événements** regroupant des séances, photos annotées, comparaison côte à côte, contenu du rapport configurable
 - 📤 Export CSV et JSON ([formats](docs/FORMATS.md))

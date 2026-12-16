@@ -6,14 +6,14 @@ from datetime import datetime
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QLocale, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QByteArray, QEvent, QLocale, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
+                               QMenu, QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
-from . import adjust, doublons, draw, extras, i18n, report, scoring, theme, vision
+from . import __version__, adjust, doublons, draw, extras, i18n, icons, logo, report, scoring, theme, tokens, vision
 from .i18n import tr
 from .store import Store, restore_backup, verify_backup
 
@@ -225,58 +225,182 @@ class Window(QMainWindow):
         self.setWindowTitle("Multipass Target Analyzer")
         self.resize(1400, 880)
 
-        left = QWidget()
-        lv = QVBoxLayout(left)
         self.language = QComboBox()
         for code, name in i18n.LANGUAGES.items():
             self.language.addItem(name, code)
         self.language.setCurrentIndex(self.language.findData(i18n.current))
         self.language.currentIndexChanged.connect(lambda _: self.set_language(self.language.currentData()))
-        row = QFormLayout()
-        row.addRow(tr("Langue"), self.language)
-        lv.addLayout(row)
-        lv.addWidget(QLabel(tr("Côté du carton (mm)")))
         self.side = QDoubleSpinBox()
         self.side.setRange(50, 600)
         self.settings = self.store.root / "reglages.json"
         self.side.setValue(i18n.read_settings(self.settings).get("cote", 140))
         self.side.valueChanged.connect(lambda v: i18n.save_setting(self.settings, "cote", v))
-        lv.addWidget(self.side)
-        self.button(lv, tr("Importer des photos…"), self.import_dialog)
-        lv.addWidget(QLabel(tr("Séances")))
+
+        left = QWidget()
+        left.setObjectName("sidebar")
+        left.setMinimumWidth(240)
+        left.setMaximumWidth(340)
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(16, 16, 16, 16)
+        lv.setSpacing(8)
+        brand = QHBoxLayout()
+        mark = QLabel()
+        mark.setPixmap(logo.pixmap(64).scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        mark.setAccessibleName("MULTIPASS")
+        name = QLabel("MULTIPASS")
+        name.setObjectName("brand")
+        brand.addWidget(mark)
+        brand.addWidget(name, 1)
+        lv.addLayout(brand)
+        lv.addSpacing(8)
+        self.nav = QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setFocusPolicy(Qt.StrongFocus)
+        self.nav_rows = {}
+        lv.addWidget(self.nav)
+        lv.addSpacing(8)
+        self.heading(lv, tr("Séances"))
+        self.button(lv, tr("Importer des photos…"), self.import_dialog, variant="primary", icon="importer")
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("Rechercher (date, lieu, titre, notes)…"))
         self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName(tr("Rechercher"))
         self.search.textChanged.connect(lambda _: self.reload_sessions(self.sid))
         lv.addWidget(self.search)
         self.sessions = QListWidget()
+        self.sessions.setObjectName("sessions")
         self.sessions.currentItemChanged.connect(lambda it, _: it and self.open_session(it.data(Qt.UserRole)))
         lv.addWidget(self.sessions, 1)
-        b = self.button(lv, tr("Scinder au carton choisi"), self.split_session)
-        b.setToolTip(tr("Le carton sélectionné et les suivants forment une nouvelle séance"))
-        self.button(lv, tr("Fusionner avec la précédente"), self.merge_session)
-        self.button(lv, tr("Supprimer la séance"), self.delete_session)
+        self.empty = QLabel()
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setProperty("role", "muted")
+        lv.addWidget(self.empty)
+        more = QToolButton()
+        more.setText(tr("Actions sur la séance"))
+        more.setIcon(icons.icon("plus_actions", theme.P["text2"]))
+        more.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        more.setPopupMode(QToolButton.InstantPopup)
+        more.setProperty("variant", "tertiary")
+        menu = QMenu(more)
+        menu.addAction(tr("Scinder au carton choisi"), self.split_session).setToolTip(tr("Le carton sélectionné et les suivants forment une nouvelle séance"))
+        menu.addAction(tr("Fusionner avec la précédente"), self.merge_session)
+        menu.addSeparator()
+        menu.addAction(tr("Supprimer la séance"), self.delete_session)
+        more.setMenu(menu)
+        lv.addWidget(more)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.cards_tab(), tr("Cartons"))
-        self.tabs.addTab(self.report_tab(), tr("Compte rendu"))
-        self.tabs.addTab(self.synth_tab(), tr("Impacts cumulés"))
-        self.tabs.addTab(self.progress_tab(), tr("Progression"))
+        self.tabs.tabBar().hide()                          # la navigation est la barre latérale
         self.events_tab = extras.EventsTab(self)
         self.compare_tab = extras.CompareTab(self)
-        self.tabs.addTab(self.events_tab, tr("Événements"))
-        self.tabs.addTab(self.compare_tab, tr("Comparer"))
-        self.tabs.addTab(self.settings_tab(), tr("Réglages"))
+        for page, label, key in ((self.cards_tab(), tr("Cartons"), "cartons"), (self.report_tab(), tr("Compte rendu"), "rapport"),
+                                 (self.synth_tab(), tr("Impacts cumulés"), "cumul"), (self.progress_tab(), tr("Progression"), "progression"),
+                                 (self.events_tab, tr("Événements"), "evenements"), (self.compare_tab, tr("Comparer"), "comparer"),
+                                 (self.settings_tab(), tr("Réglages"), "reglages")):
+            self.tabs.addTab(page, label)
+            self.add_nav(label, key, self.tabs.count() - 1)
+        self.tabs.currentChanged.connect(self.sync_nav)
         self.tabs.currentChanged.connect(lambda _: self.refresh_views())
+        self.nav.currentRowChanged.connect(self.nav_changed)
+        self.nav.setCurrentRow(0)
+        self.nav.setFixedHeight(self.nav.count() * (tokens.DENSITY[theme.density]["row"] + 2) + 8)
         split = QSplitter()
         split.addWidget(left)
         split.addWidget(self.tabs)
-        split.setSizes([230, 1170])
+        split.setCollapsible(0, True)
+        split.setSizes([270, 1130])
         self.setCentralWidget(split)
+        self.build_menus()
         self.reload_sessions()
 
-    def button(self, layout, text, slot):
+    def add_nav(self, label, key, index):
+        it = QListWidgetItem(icons.icon(key, theme.P["text2"], 18), label)
+        it.setData(Qt.UserRole, index)
+        it.setToolTip(label)
+        self.nav.addItem(it)
+
+    def nav_changed(self, row):
+        it = self.nav.item(row)
+        if it and self.tabs.currentIndex() != it.data(Qt.UserRole):
+            self.tabs.setCurrentIndex(it.data(Qt.UserRole))
+
+    def sync_nav(self, index):
+        for r in range(self.nav.count()):
+            if self.nav.item(r).data(Qt.UserRole) == index and self.nav.currentRow() != r:
+                self.nav.blockSignals(True)
+                self.nav.setCurrentRow(r)
+                self.nav.blockSignals(False)
+
+    def heading(self, layout, text, role="caption"):
+        lab = QLabel(text.upper() if role == "caption" else text)
+        lab.setProperty("role", role)
+        layout.addWidget(lab)
+        return lab
+
+    # ----- menus macOS, apparence, À propos -----
+    def build_menus(self):
+        bar = self.menuBar()
+        bar.setNativeMenuBar(True)
+        m = bar.addMenu(tr("Fichier"))
+        m.addAction(tr("Importer des photos…"), self.import_dialog, QKeySequence("Ctrl+I"))
+        m.addAction(tr("Exporter en PDF…"), self.export_pdf, QKeySequence("Ctrl+E"))
+        m.addAction(tr("Sauvegarder la base…"), self.backup)
+        m.addSeparator()
+        m.addAction(tr("Quitter"), self.close, QKeySequence.Quit)
+        m = bar.addMenu(tr("Édition"))
+        m.addAction(tr("Annuler"), self.canvas.undo, QKeySequence.Undo)
+        m = bar.addMenu(tr("Présentation"))
+        for title, items, current, setter in ((tr("Apparence"), (("auto", tr("Système")), ("dark", tr("Sombre")), ("light", tr("Clair"))), theme.mode, self.set_appearance),
+                                              (tr("Densité"), (("compact", tr("Compact")), ("standard", tr("Standard")), ("comfort", tr("Confort"))), theme.density, self.set_density)):
+            sub = m.addMenu(title)
+            group = QActionGroup(self)
+            for code, label in items:
+                act = QAction(label, self, checkable=True)
+                act.setChecked(code == current)
+                act.triggered.connect(lambda _=False, c=code, f=setter: f(c))
+                group.addAction(act)
+                sub.addAction(act)
+        m.addSeparator()
+        m.addAction(tr("Plein écran"), lambda: self.showNormal() if self.isFullScreen() else self.showFullScreen(), QKeySequence("Ctrl+Meta+F"))
+        m = bar.addMenu(tr("Aide"))
+        m.addAction(tr("À propos de Multipass"), self.about)
+
+    def set_appearance(self, code):
+        i18n.save_setting(self.settings, "apparence", code)
+        theme.apply(QApplication.instance(), code, theme.density)
+        start(self.store, self)
+
+    def set_density(self, code):
+        i18n.save_setting(self.settings, "densite", code)
+        theme.apply(QApplication.instance(), theme.mode, code)
+        start(self.store, self)
+
+    def about(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("À propos de Multipass"))
+        box.setIconPixmap(logo.pixmap(96))
+        box.setText(f"<b>MULTIPASS TARGET ANALYZER</b><br>{tr('Version')} {__version__}")
+        box.setInformativeText(tr("Analyse locale de cartons de tir : détection multipasse, statistiques, comptes rendus. Aucune donnée ne quitte ton ordinateur.")
+                               + f"\n\nOpenCV {cv2.__version__} · Python {sys.version.split()[0]}")
+        box.exec()
+
+    def closeEvent(self, event):
+        i18n.save_setting(self.settings, "fenetre", bytes(self.saveGeometry().toHex()).decode())
+        super().closeEvent(event)
+
+    TERTIARY = ("Annuler (⌘Z)", "Voir la photo d'origine", "Niveaux auto", "Réinitialiser", "Fusionner avec la précédente")
+    PRIMARY = ("Valider ce carton ✓", "Exporter en PDF…")
+
+    def button(self, layout, text, slot, variant=None, icon=None):
+        """Bouton à variante : principal (une action clé par écran), secondaire, tertiaire, destructif."""
         b = QPushButton(text)
+        variant = variant or ("destructive" if text.startswith(tr("Supprimer")) else "primary" if text in [tr(x) for x in self.PRIMARY]
+                              else "tertiary" if text in [tr(x) for x in self.TERTIARY] else None)
+        if variant:
+            b.setProperty("variant", variant)
+        if icon:
+            b.setIcon(icons.icon(icon, theme.P["on_accent"] if variant == "primary" else theme.P["text2"]))
         b.clicked.connect(lambda _=False: slot())
         layout.addWidget(b)
         return b
@@ -525,7 +649,7 @@ class Window(QMainWindow):
         first = picked[0][0] if picked else None
         cote = first["cote"] if first else 140
         st = scoring.stats(shots, first["calibre"], first["distance"], cote) if shots else None
-        img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote, dark=True)
+        img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote, dark=theme.is_dark())
         size = max(300, min(self.tabs.width() - 260, self.tabs.height() - 130))
         self.synth.setPixmap(QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         if not st:
@@ -569,7 +693,25 @@ class Window(QMainWindow):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setAlignment(Qt.AlignTop)
-        path = self.store.root / "reglages.json"
+        self.heading(v, tr("Apparence et langue"), "section")
+        form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        appearance, dens = QComboBox(), QComboBox()
+        for code, label in (("auto", tr("Système")), ("dark", tr("Sombre")), ("light", tr("Clair"))):
+            appearance.addItem(label, code)
+        for code, label in (("compact", tr("Compact")), ("standard", tr("Standard")), ("comfort", tr("Confort"))):
+            dens.addItem(label, code)
+        appearance.setCurrentIndex(appearance.findData(theme.mode))
+        dens.setCurrentIndex(dens.findData(theme.density))
+        appearance.activated.connect(lambda _: self.set_appearance(appearance.currentData()))
+        dens.activated.connect(lambda _: self.set_density(dens.currentData()))
+        form.addRow(tr("Langue"), self.language)
+        form.addRow(tr("Apparence"), appearance)
+        form.addRow(tr("Densité"), dens)
+        form.addRow(tr("Côté du carton (mm)"), self.side)
+        form.setFieldGrowthPolicy(QFormLayout.FieldsStayAtSizeHint)
+        v.addLayout(form)
+        self.heading(v, tr("Données"), "section")
         v.addWidget(QLabel(tr("Dossier des données : {path}", path=self.store.root)))
         self.keep = QCheckBox(tr("Conserver la photo d'origine quand je valide un carton"))
         self.keep.setToolTip(tr("Sinon la validation réduit les images pour économiser de la place (irréversible)."))
@@ -675,6 +817,8 @@ class Window(QMainWindow):
             it.setData(Qt.UserRole, s["id"])
             self.sessions.addItem(it)
         self.sessions.blockSignals(False)
+        self.empty.setText("" if rows else (tr("Aucun résultat pour cette recherche.") if needle else
+                                           tr("Aucune séance pour l'instant. Importe les photos de tes cartons pour commencer.")))
         ids = [s["id"] for s in rows]
         if ids:
             self.sessions.setCurrentRow(ids.index(select) if select in ids else 0)
@@ -1011,6 +1155,9 @@ def start(store, previous=None):
     code = i18n.choose(store.root / "reglages.json", QLocale.system().name())
     QLocale.setDefault(QLocale(i18n.LOCALES[code]))
     w = Window(store)
+    saved = i18n.read_settings(store.root / "reglages.json").get("fenetre")
+    if saved and not previous:
+        w.restoreGeometry(QByteArray.fromHex(saved.encode()))
     if previous:
         w.setGeometry(previous.geometry())
         w.chosen = previous.chosen
@@ -1029,6 +1176,9 @@ def start(store, previous=None):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Multipass Target Analyzer")
-    theme.apply(app)
-    start(Store())
+    store = Store()
+    cfg = i18n.read_settings(store.root / "reglages.json")
+    theme.apply(app, cfg.get("apparence", "dark"), cfg.get("densite", "standard"))
+    app.setWindowIcon(QIcon(logo.pixmap(256)))
+    start(store)
     sys.exit(app.exec())
