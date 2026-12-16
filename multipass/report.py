@@ -2,6 +2,8 @@
 import math
 from collections import OrderedDict
 from datetime import datetime
+import os
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
@@ -33,7 +35,7 @@ def card_id(c):
     return f"C{c['id']}"
 
 
-def card_image(store, card, caliber=4.5, st=None):
+def card_image(store, card, caliber=4.5, st=None, crop=False):
     """Carton redressé : impacts numérotés (bleu = saisi à la main), cercle de confiance, groupe, point moyen."""
     k = vision.S / store.scale(card["id"])          # pixels par mm réel
     img = QImage(str(store.root / card["image"])).convertToFormat(QImage.Format_ARGB32)
@@ -78,7 +80,97 @@ def card_image(store, card, caliber=4.5, st=None):
         p.drawLine(m + QPointF(-26, 0), m + QPointF(26, 0))
         p.drawLine(m + QPointF(0, -26), m + QPointF(0, 26))
     p.end()
+    box = store.crop(card["id"]) if crop else None           # recadrage non destructif : seul le rendu change
+    if box:
+        img = img.copy(round(box[0] * img.width()), round(box[1] * img.height()),
+                       round((box[2] - box[0]) * img.width()), round((box[3] - box[1]) * img.height()))
     return img
+
+
+DEFAULT_LABELS = {
+    "Standard": "{date} {heure} · {titre}\n{arme} · {distance} m · {calibre} mm\n{total} pts · dérive {derive} mm {cadran}",
+    "Compact": "{date} · {total} pts · R50 {r50} mm",
+    "Technique": "{date} {heure} · {arme} · {optique} · {munition} lot {lot}\nV0 {vitesse} m/s · BC {bc_modele} {bc} · {distance} m\n"
+                 "Vent {vent} · {temperature} °C · {lumiere}\nDérive {derive} mm {cadran} · R50 {r50} · R95 {r95} · ES {extreme} mm",
+}
+DEFAULT_OPTIONS = {"fiche": True, "balistique": True, "mesures": True, "observations": True, "detail": True, "qualite": True,
+                   "controles": True, "modifications": True, "historique": True, "notes": True}
+
+
+class _Missing(dict):
+    def __missing__(self, key):
+        return "n.d."
+
+
+def label_text(template, ctx):
+    """Remplit un modèle d'étiquette ; un champ inconnu ou vide devient « n.d. » (jamais un zéro inventé)."""
+    safe = _Missing({k: (v if v not in ("", None) else "n.d.") for k, v in ctx.items()})
+    try:
+        return template.format_map(safe)
+    except (ValueError, IndexError, KeyError) as e:
+        return tr("Modèle d'étiquette invalide ({error})", error=e)
+
+
+def annotated_image(store, cid, template=None, crop=True):
+    """Photo annotée : carton redressé avec impacts et mesures, bandeau de métadonnées en dessous (F01, F02, F07)."""
+    c = store.card(cid)
+    s = store.session(c["session_id"])
+    pts = [(r["x"], r["y"]) for r in store.shots(cid)]
+    se = scoring.stats(pts, s["calibre"], s["distance"], s["cote"]) if pts else None
+    img = card_image(store, c, s["calibre"], se, crop=crop)
+    text = label_text(template or DEFAULT_LABELS["Standard"], store.context(c["session_id"], cid))
+    lines = text.split("\n")
+    size = max(26, img.width() // 36)
+    band = round(size * 1.5 * len(lines) + size)
+    out = QImage(img.width(), img.height() + band, QImage.Format_ARGB32)
+    out.fill(QColor("#0F1B2D"))
+    q = QPainter(out)
+    q.drawImage(0, 0, img)
+    f = pages.font(1)
+    f.setPixelSize(size)
+    q.setFont(f)
+    q.setPen(QColor("#F1F5F9"))
+    for i, line in enumerate(lines):
+        q.drawText(QRectF(size / 2, img.height() + size / 2 + i * size * 1.5, img.width() - size, size * 1.5), Qt.AlignLeft | Qt.AlignVCenter, line)
+    q.end()
+    return out
+
+
+def export_annotated(store, cids, folder, template=None):
+    """Écrit une image annotée (PNG) par carton ; renvoie les chemins."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for cid in cids:
+        c = store.card(cid)
+        path = folder / f"{c['prise'][:10]}_C{cid}_annote.png"
+        if not annotated_image(store, cid, template).save(str(path)):
+            raise OSError(tr("Écriture impossible ({error}).", error=path.name))
+        out.append(path)
+    return out
+
+
+def export_event(store, eid, zip_path, mode="full", template=None):
+    """Export groupé d'un événement : rapport PDF de chaque séance, photos annotées, notes, JSON (F08)."""
+    import tempfile
+    import zipfile
+    ev = store.q("SELECT * FROM evenement WHERE id=?", eid)[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        names = []
+        for s in store.event_sessions(eid):
+            pdf = tmp / f"{s['debut'][:10]}_{s['uid']}.pdf"
+            export_pdf(store, s["id"], pdf, mode=mode)
+            names.append(pdf)
+            names += export_annotated(store, [c["id"] for c in store.cards(s["id"])], tmp / "photos", template)
+        (tmp / "notes.txt").write_text(f"{ev['nom']}\n{ev['debut']}\n\n{ev['notes']}\n", encoding="utf-8")
+        names.append(tmp / "notes.txt")
+        part = Path(str(zip_path) + ".part")
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in names:
+                z.write(n, n.relative_to(tmp))
+        os.replace(part, zip_path)
+    return len(names)
 
 
 def _sig(st, short=False):
@@ -101,7 +193,7 @@ def _card_block(D, x, se, store):
     c, s, n = x["card"], D["s"], x["n"]
     pts = se["points"]
     rows = (len(pts) + 1) // 2
-    photo = card_image(store, c, s["calibre"], se)
+    photo = card_image(store, c, s["calibre"], se, crop=True)
     g = se["groupe"]
     status = tr("ESSAI") if c["essai"] else tr("VALIDÉ") if c["valide"] else tr("À VÉRIFIER")
     h = 56 + 380 + 20 + 34 + rows * 34 + 26 + GAP_CARD
@@ -185,9 +277,10 @@ def _card_block(D, x, se, store):
 GAP_CARD = 30
 
 
-def build(store, sid, only=None, theme="print", mode="full", annex=True):
+def build(store, sid, only=None, theme="print", mode="full", annex=True, options=None):
     """Construit le document paginé (pages.Doc). only : cartons retenus pour le groupement et le point moyen."""
     T.use(theme)
+    opt = {**DEFAULT_OPTIONS, **(options or {})}                  # contenu du rapport personnalisable (F12)
     D = controle.collect(store, sid, only)
     s, st, cst, series = D["s"], D["st"], D["cst"], D["series"]
     ver = store.next_report_version(sid)
@@ -196,6 +289,11 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
     meas, limits, user = controle.observations(D)
     blocks = []
     B = blocks.append
+
+    def gated(key, start):
+        """Retire du document ce qui a été écrit depuis `start` si l'option est désactivée."""
+        if not opt.get(key, True):
+            del blocks[start:]
     sub = tr("Séance du {date} · {dist:g} m · calibre {cal:g} mm · carton {side:g} mm",
              date=when(s["debut"], "%d/%m/%Y"), dist=s["distance"], cal=s["calibre"], side=s["cote"])
 
@@ -234,8 +332,10 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
         B(pages.caption(tr("Impacts, point moyen (croix), cercle indicatif (pointillé doré), R50 (bleu), cercle et ellipse englobants.")
                         + (" " + tr("Calcul sur {k} carton(s) sélectionné(s) sur {n}.", k=len(D["chosen"]), n=len(series)) if sel else "")))
         q = D["quality"]
+        m0 = len(blocks)
         B(pages.gauges_block(tr("Qualité des photographies"), [(tr("Netteté"), q["nettete"]), (tr("Éclairage"), q["eclairage"]), (tr("Cadrage"), q["cadrage"])],
                              tr("Moyennes sur {k} image(s) ; indices relatifs sur 100, non métrologiques.", k=len(D["used"]))))
+        gated("qualite", m0)
 
 
     def done():
@@ -259,6 +359,16 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
     # ---------- 02 analyse ----------
     if st:
         B(pages.section("02", tr("Analyse statistique")))
+        m0 = len(blocks)
+        B(pages.subtitle(tr("Matériel et conditions")))
+        B(pages.kv_table(fiche_rows(store, s), 2))
+        gated("fiche", m0)
+        m0 = len(blocks)
+        B(pages.subtitle(tr("Réglage et balistique")))
+        B(pages.kv_table(ballistic_rows(cst, s), 2))
+        B(pages.caption(tr("Correction géométrique à la distance de la séance, sans modèle de chute ; le sens indiqué ramène le point moyen sur le point visé.")))
+        gated("balistique", m0)
+        m0 = len(blocks)
         B(pages.subtitle(tr("Données")))
         g = cst["groupe"]
         el = g["ellipse"] if g else None
@@ -266,26 +376,37 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
                           (tr("Point moyen Y"), num(cst["my"], "+.2f", " mm")), (tr("Dérive"), num(cst["derive"], ".2f", " mm")),
                           (tr("Direction"), cst["cadran"]), (tr("Cercle indicatif"), "±" + num(cst["conf"], ".2f", " mm")),
                           (tr("Dérive par rapport au cercle"), _sig(cst)), (tr("σ X"), num(cst["sx"], ".2f", " mm")), (tr("σ Y"), num(cst["sy"], ".2f", " mm")),
-                          ("R50", num(cst["r50"], ".2f", " mm")), (tr("Rayon moyen"), num(cst["mrad"], ".2f", " mm")),
+                          ("R50 (CEP50)", num(cst["r50"], ".2f", " mm")), ("R95", num(cst["r95"], ".2f", " mm")),
+                          (tr("Rayon moyen"), num(cst["mrad"], ".2f", " mm")), (tr("σ radial"), num(cst["sd_radial"], ".2f", " mm")),
                           (tr("Écart extrême"), num(cst["extreme"], ".2f", " mm")),
+                          (tr("Score centré / actuel"), f"{cst['carton']['centre_dec']:.1f} / {cst['carton']['dec']:.1f}"),
                           (tr("Cercle englobant Ø"), num(g["cercle"]["d"], ".1f", " mm") if g else ND),
                           (tr("Surface du cercle"), num(g["cercle"]["aire"], ".0f", " mm²") if g else ND),
                           (tr("Ellipse D1 × D2"), f"{el['d1']:.1f} × {el['d2']:.1f} mm" if el else ND),
                           (tr("Angle de l'ellipse"), num(el["angle"], ".0f", "°") if el else ND),
                           (tr("Surface de l'ellipse"), num(el["aire"], ".0f", " mm²") if el else ND),
                           (tr("Impacts isolés"), str(len(cst["ecartes"])))], 2))
+        gated("mesures", m0)
         B(pages.subtitle(tr("Résultat par carton")))
         rows = [(f"{card_id(store.card(se['carton_id']))} · {when(se['prise'], '%H:%M')}", se["carton"]["moy"],
                  f"{se['derive']:.1f} mm") for se in series]
         B(pages.bars_block(rows, 10.9, fmt="{:.2f}"))
         B(pages.caption(tr("Moyenne par plomb sur l'échelle du carton (0 à 10,9) ; à droite, dérive du point moyen du carton.")))
         B(pages.column_chart(st["carton"]["histo"], [str(v) for v in range(11)], tr("Répartition des valeurs (carton)"), 260))
+        m0 = len(blocks)
         B(pages.subtitle(tr("Observations")))
         B(pages.box(tr("Observation mesurée"), meas or [ND], T.ink))
         B(pages.box(tr("Limite méthodologique"), limits, T.muted))
         B(pages.box(tr("Observation utilisateur"), user, T.text))
+        tr_ = store.trend(sid)
+        if tr_ and tr_["variation"] is not None:
+            B(pages.box(tr("Repère d'évolution"), [tr("R50 des {k} dernières séances avec cette arme : {a:.1f} mm contre {b:.1f} mm avant ({v:+.0f} %). "
+                                                    "Repère indicatif : peu de séances, conditions variables.", k=3, a=tr_["recent"], b=tr_["avant"],
+                                                    v=100 * tr_["variation"])], T.muted))
+        gated("observations", m0)
 
         # ---------- 03 détail ----------
+        m3 = len(blocks)
         B(pages.section("03", tr("Détail des cartons"), False))
         n_shown = len(D["used"])
         B(pages.para(tr("{a} carton(s) importé(s), {b} détaillé(s), {c} exclu(s).", a=D["imported"], b=n_shown, c=len(D["excluded"]))))
@@ -301,6 +422,7 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
         for x in D["items"]:
             if x["se"]:
                 B(_card_block(D, x, x["se"], store))
+        gated("detail", m3)
     # ---------- 04 journal ----------
     B(pages.section("04", tr("Journal de session"), False))
     B(pages.subtitle(tr("Métadonnées")))
@@ -325,6 +447,7 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
                       (tr("Impacts automatiques sous le seuil"), str(D["low"]))], 2))
     B(pages.caption(tr("La confiance algorithmique mesure l'accord entre les passes de détection ; la validation humaine est une information distincte. "
                        "Une saisie manuelle n'entre pas dans la confiance moyenne du moteur.")))
+    m0 = len(blocks)
     B(pages.subtitle(tr("Qualité de la reconnaissance")))
     cf = D["conf"]
     B(pages.kv_table([(tr("Confiance algorithmique médiane"), pct(cf["median"]) if cf else ND), (tr("Confiance algorithmique minimale"), pct(cf["min"]) if cf else ND),
@@ -334,6 +457,8 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
     blocks += pages.table([tr("Carton"), tr("Netteté"), tr("Éclairage"), tr("Cadrage"), tr("Calibrage"), tr("Statut")], rows,
                           [1, 1, 1, 1, 1.2, 1.2], [Qt.AlignLeft] + [Qt.AlignRight] * 4 + [Qt.AlignLeft], mono_cols=(0, 1, 2, 3, 4))
     B(pages.caption(tr("Netteté, éclairage et cadrage : indices relatifs de 0 à 100 calculés sur l'image redressée, non métrologiques.")))
+    gated("qualite", m0)
+    m0 = len(blocks)
     B(pages.subtitle(tr("Cohérence interne des calculs")))
     if D["checks"]:
         blocks += pages.table([tr("Contrôle"), tr("Valeurs"), ""], [(a, d, "✓" if ok else "✗") for a, ok, d in D["checks"]], [4.2, 1.2, .3],
@@ -345,6 +470,8 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
         blocks += pages.table([tr("Carton"), tr("Constat")], [(str(n), t) for n, t in D["anomalies"]], [.6, 5], mono_cols=(0,))
     else:
         B(pages.para(tr("Aucune anomalie relevée.")))
+    gated("controles", m0)
+    m0 = len(blocks)
     B(pages.subtitle(tr("Journal des modifications")))
     if D["journal"]:
         rows = [(when(j["cree"]), f"C{j['carton_id']}", safe(j["nature"]), safe(j["avant"]) or NA, safe(j["apres"]) or NA, j["motif"] or NA, f"v{j['moteur']}")
@@ -356,6 +483,8 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
     else:
         B(pages.para(tr("Aucune modification manuelle enregistrée.")))
     B(pages.caption(tr("Le journal commence à la version 1.2.0 : les modifications antérieures ne sont pas tracées.")))
+    gated("modifications", m0)
+    m0 = len(blocks)
     B(pages.subtitle(tr("Historique")))
     cal = D["calendar"]
     y, m = int(cal["month"][:4]), int(cal["month"][5:])
@@ -376,8 +505,11 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
     B(pages.subtitle(tr("Versions du rapport")))
     blocks += pages.table([tr("Version"), tr("Date"), tr("Format"), tr("Moteur"), tr("Empreinte")],
                           [(f"v{ver}", tr("en cours"), "", __version__, "")] + old, [.8, 1.6, .8, .8, 1.8], mono_cols=(0, 1, 2, 3, 4))
+    gated("historique", m0)
+    m0 = len(blocks)
     B(pages.subtitle(tr("Notes")))
     B(pages.para(s["notes"] or tr("Aucune note saisie.")))
+    gated("notes", m0)
 
     # ---------- annexe (facultative : elle ne change pas d'une séance à l'autre) ----------
     if annex:
@@ -386,6 +518,33 @@ def build(store, sid, only=None, theme="print", mode="full", annex=True):
             B(pages.subtitle(head))
             B(pages.para(body))
     return done()
+
+
+def fiche_rows(store, s):
+    """Matériel, munition, conditions et champs personnalisés ; une donnée non saisie reste « n.d. »."""
+    def v(x, spec="", unit=""):
+        return ND if x in (None, "") else (f"{x:{spec}}" if spec else str(x)) + unit
+    rows = [(tr("Arme"), v(s["arme"])), (tr("Optique"), v(s["optique"])), (tr("Zérotage"), v(s["zerotage"])), (tr("Plomb"), v(s["plomb"])),
+            (tr("Munition"), v(s["munition"])), (tr("Lot"), v(s["lot"])), (tr("Vent"), v(s["vent"])),
+            (tr("Température"), v(s["temperature"], ".0f", " °C")), (tr("Luminosité"), v(s["lumiere"])), (tr("Ressenti"), v(s["ressenti"])),
+            (tr("Coups cumulés avec cette arme"), str(store.weapon_total_until(s["id"])))]
+    rows += [(n, v(val)) for n, val in store.champ_values(s["id"])]
+    return rows
+
+
+def ballistic_rows(cst, s):
+    c = cst["corr"]
+    unit = s["clic_unite"] or "MOA"
+    way = lambda a, neg, pos: neg if a["mm"] < 0 else pos
+    w, h = c["vent"], c["hauteur"]
+    return [(tr("Dérive : sens"), way(w, tr("à gauche"), tr("à droite"))), (tr("Dérive : clics"), f"{abs(w['clics']):.1f}"),
+            (tr("Dérive : MIL / MOA"), f"{abs(w['mil']):.2f} / {abs(w['moa']):.2f}"),
+            (tr("Hauteur : sens"), way(h, tr("vers le bas"), tr("vers le haut"))), (tr("Hauteur : clics"), f"{abs(h['clics']):.1f}"),
+            (tr("Hauteur : MIL / MOA"), f"{abs(h['mil']):.2f} / {abs(h['moa']):.2f}"),
+            (tr("Valeur d'un clic"), f"{s['clic'] or ND} {unit}"), (tr("Distance"), f"{s['distance']:g} m"),
+            (tr("Calibre"), f"{s['calibre']:g} mm"), (tr("Vitesse initiale"), ND if s["vitesse"] is None else f"{s['vitesse']:.0f} m/s"),
+            (tr("Coefficient balistique"), ND if s["bc"] is None else f"{s['bc_modele'] or 'G1'} {s['bc']:.3f}"),
+            (tr("Valeurs en mm"), f"{abs(w['mm']):.1f} / {abs(h['mm']):.1f}")]
 
 
 def safe(text):

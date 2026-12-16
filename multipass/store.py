@@ -98,7 +98,28 @@ def _m_original(db):
         db.execute("ALTER TABLE carton ADD COLUMN original TEXT")      # photo d'origine conservée hors des copies de consultation
 
 
-MIGRATIONS = [(1, _m_confiance), (2, _m_session), (3, _m_manuel), (4, _m_original)]
+FICHE = [("optique", "TEXT DEFAULT ''"), ("zerotage", "TEXT DEFAULT ''"), ("munition", "TEXT DEFAULT ''"), ("lot", "TEXT DEFAULT ''"),
+         ("vitesse", "REAL"), ("bc", "REAL"), ("bc_modele", "TEXT DEFAULT 'G1'"), ("vent", "TEXT DEFAULT ''"), ("temperature", "REAL"),
+         ("lumiere", "TEXT DEFAULT ''"), ("ressenti", "TEXT DEFAULT ''"), ("clic", "REAL DEFAULT 0.25"), ("clic_unite", "TEXT DEFAULT 'MOA'"),
+         ("evenement_id", "INTEGER")]
+
+
+def _m_fiche(db):
+    """Fiche de séance (matériel, balistique, conditions), événements, champs personnalisés, références, recadrage."""
+    have = _cols(db, "session")
+    for name, kind in FICHE:
+        if name not in have:
+            db.execute(f"ALTER TABLE session ADD COLUMN {name} {kind}")
+    if "recadrage" not in _cols(db, "carton"):
+        db.execute("ALTER TABLE carton ADD COLUMN recadrage TEXT")        # [x0, y0, x1, y1] en fractions du carton redressé
+    db.execute("CREATE TABLE IF NOT EXISTS evenement(id INTEGER PRIMARY KEY, nom TEXT NOT NULL, debut TEXT DEFAULT '', notes TEXT DEFAULT '')")
+    db.execute("CREATE TABLE IF NOT EXISTS champ(id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE)")
+    db.execute("CREATE TABLE IF NOT EXISTS champ_valeur(session_id INTEGER NOT NULL, champ_id INTEGER NOT NULL, valeur TEXT DEFAULT '', "
+               "PRIMARY KEY(session_id, champ_id))")
+    db.execute("CREATE TABLE IF NOT EXISTS reference(id INTEGER PRIMARY KEY, nom TEXT NOT NULL, fichier TEXT NOT NULL, note TEXT DEFAULT '', cree TEXT)")
+
+
+MIGRATIONS = [(1, _m_confiance), (2, _m_session), (3, _m_manuel), (4, _m_original), (5, _m_fiche)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 TRIGGER_STATEMENTS = [s.strip() + " END;" for s in TRIGGERS.split("END;") if s.strip()]
 
@@ -468,6 +489,7 @@ class Store:
         files = [f for c in self.cards(sid) for f in (c["photo"], c["image"], c["original"]) if f]
         for c in self.cards(sid):
             self.run("DELETE FROM distinct_pair WHERE a=? OR b=?", c["id"], c["id"])
+        self.run("DELETE FROM champ_valeur WHERE session_id=?", sid)
         self.run("DELETE FROM session WHERE id=?", sid)
         self._to_trash("seance", f"séance du {s['debut']}", files)
 
@@ -516,13 +538,16 @@ class Store:
 
     def export_json(self, path):
         data = {"logiciel": "Multipass Target Analyzer", "version": __version__, "moteur": ENGINE,
-                "export": datetime.now().isoformat(timespec="seconds"), "seances": []}
+                "export": datetime.now().isoformat(timespec="seconds"), "seances": [],
+                "evenements": [dict(e) for e in self.q("SELECT * FROM evenement ORDER BY id")]}
         for s in self.sessions():
             st, series, _ = self.analyse(s["id"])
             ses = {k: s[k] for k in s.keys()}
             ses["statistiques"] = None if not st else {
                 k: st[k] for k in ("n", "mx", "my", "derive", "cadran", "conf", "mrad", "r50", "extreme", "sx", "sy", "groupe",
                                    "carton", "issf")}
+            ses["champs_personnalises"] = dict(self.champ_values(s["id"]))
+            ses["coups_cumules_arme"] = self.weapon_total_until(s["id"])
             ses["journal"] = [dict(r) for r in self.q("SELECT cree, carton_id, nature, avant, apres, motif, moteur FROM journal "
                                                        "WHERE session_id=? ORDER BY id", s["id"])]
             ses["rapports"] = [dict(r) for r in self.q("SELECT version, cree, moteur, format, empreinte FROM rapport "
@@ -540,6 +565,144 @@ class Store:
                 ses["cartons"].append(card)
             data["seances"].append(ses)
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+
+    # ----- événements (regroupement de séances), champs personnalisés, références, recadrage -----
+    def event_create(self, nom, debut="", notes=""):
+        return self.run("INSERT INTO evenement(nom,debut,notes) VALUES(?,?,?)", nom.strip() or tr("Sans titre"), debut, notes)
+
+    def event_set(self, eid, field, value):
+        assert field in ("nom", "debut", "notes")
+        self.run(f"UPDATE evenement SET {field}=? WHERE id=?", value, eid)
+
+    def event_delete(self, eid):
+        """Supprime l'événement ; les séances restent, simplement détachées."""
+        self.run("UPDATE session SET evenement_id=NULL WHERE evenement_id=?", eid)
+        self.run("DELETE FROM evenement WHERE id=?", eid)
+
+    def event_assign(self, sid, eid):
+        self.run("UPDATE session SET evenement_id=? WHERE id=?", eid, sid)
+
+    def event_sessions(self, eid):
+        return self.q("SELECT * FROM session WHERE evenement_id=? ORDER BY debut", eid)
+
+    def events(self, text="", date_from="", date_to="", arme=""):
+        """Historique des événements avec filtres (texte dans nom/notes, période, arme utilisée)."""
+        out = []
+        for e in self.q("SELECT * FROM evenement ORDER BY debut DESC, id DESC"):
+            ses = self.event_sessions(e["id"])
+            first = min((s["debut"] for s in ses), default=e["debut"] or "")
+            if text and text.lower() not in f"{e['nom']} {e['notes']}".lower():
+                continue
+            if date_from and first[:10] < date_from:
+                continue
+            if date_to and first[:10] > date_to:
+                continue
+            if arme and arme.lower() not in " ".join(s["arme"] or "" for s in ses).lower():
+                continue
+            n = sum(self.q("SELECT count(*) FROM impact i JOIN carton c ON c.id=i.carton_id JOIN session s ON s.id=c.session_id "
+                           "WHERE s.evenement_id=?", e["id"])[0][0] for _ in (0,))
+            out.append({"id": e["id"], "nom": e["nom"], "notes": e["notes"], "debut": first, "seances": len(ses), "impacts": n})
+        return out
+
+    def champs(self):
+        return self.q("SELECT * FROM champ ORDER BY id")
+
+    def champ_add(self, nom):
+        nom = nom.strip()
+        if not nom:
+            raise ValueError(tr("Nom de champ vide"))
+        self.run("INSERT OR IGNORE INTO champ(nom) VALUES(?)", nom)
+        return self.q("SELECT id FROM champ WHERE nom=?", nom)[0][0]
+
+    def champ_delete(self, champ_id):
+        self.run("DELETE FROM champ_valeur WHERE champ_id=?", champ_id)
+        self.run("DELETE FROM champ WHERE id=?", champ_id)
+
+    def champ_set(self, sid, champ_id, valeur):
+        self.run("INSERT INTO champ_valeur(session_id,champ_id,valeur) VALUES(?,?,?) "
+                 "ON CONFLICT(session_id,champ_id) DO UPDATE SET valeur=excluded.valeur", sid, champ_id, valeur)
+        self.run("UPDATE session SET modifie=datetime('now','localtime') WHERE id=?", sid)
+
+    def champ_values(self, sid):
+        """[(nom, valeur)] : toutes les colonnes personnalisées, vides comprises, dans l'ordre de création."""
+        got = {r["champ_id"]: r["valeur"] for r in self.q("SELECT champ_id, valeur FROM champ_valeur WHERE session_id=?", sid)}
+        return [(c["nom"], got.get(c["id"], "")) for c in self.champs()]
+
+    def reference_add(self, path, nom="", note=""):
+        src = Path(path)
+        folder = self.root / "references"
+        folder.mkdir(exist_ok=True)
+        dst = folder / f"{uuid.uuid4().hex[:8]}_{src.name}"
+        shutil.copyfile(src, dst)
+        return self.run("INSERT INTO reference(nom,fichier,note,cree) VALUES(?,?,?,?)", nom or src.stem, str(dst.relative_to(self.root)),
+                        note, datetime.now().isoformat(timespec="seconds"))
+
+    def references(self):
+        return self.q("SELECT * FROM reference ORDER BY nom")
+
+    def reference_delete(self, rid):
+        r = self.q("SELECT fichier FROM reference WHERE id=?", rid)
+        self.run("DELETE FROM reference WHERE id=?", rid)
+        if r:
+            self._to_trash("reference", r[0][0], [r[0][0]])
+
+    def set_crop(self, cid, rect):
+        """Recadrage non destructif : rect = (x0, y0, x1, y1) en fractions de l'image redressée, ou None. Les fichiers ne changent pas."""
+        if rect is not None:
+            x0, y0, x1, y1 = (min(max(float(v), 0.0), 1.0) for v in rect)
+            if x1 - x0 < 0.2 or y1 - y0 < 0.2:
+                raise ValueError(tr("Recadrage trop petit"))
+            rect = [x0, y0, x1, y1]
+        self.run("UPDATE carton SET recadrage=? WHERE id=?", None if rect is None else json.dumps(rect), cid)
+        self.log(cid, "recadrage", "", "aucun" if rect is None else "{:.0f}%–{:.0f}% × {:.0f}%–{:.0f}%".format(*(100 * v for v in rect)))
+
+    def crop(self, cid):
+        raw = self.card(cid)["recadrage"]
+        return json.loads(raw) if raw else None
+
+    def shots_by_weapon(self):
+        """Compteur de coups par arme (tous cartons, essais compris)."""
+        return [(r[0] or tr("Arme non renseignée"), r[1]) for r in self.q(
+            "SELECT s.arme, count(i.id) FROM session s LEFT JOIN carton c ON c.session_id=s.id LEFT JOIN impact i ON i.carton_id=c.id "
+            "GROUP BY s.arme ORDER BY 2 DESC")]
+
+    def weapon_total_until(self, sid):
+        """Coups cumulés avec l'arme de la séance, de la première séance jusqu'à celle-ci incluse."""
+        s = self.session(sid)
+        return self.q("SELECT count(i.id) FROM session s2 JOIN carton c ON c.session_id=s2.id JOIN impact i ON i.carton_id=c.id "
+                      "WHERE s2.arme=? AND s2.debut<=?", s["arme"], s["debut"])[0][0]
+
+    def trend(self, sid, recent=3, before=5):
+        """Repère d'évolution du R50 pour l'arme de la séance : dernières séances contre les précédentes. None si trop peu de données."""
+        s = self.session(sid)
+        vals = []
+        for o in self.q("SELECT id FROM session WHERE arme=? AND debut<=? ORDER BY debut", s["arme"], s["debut"]):
+            st = self.analyse(o["id"])[0]
+            if st and st["n"] >= 5:
+                vals.append(st["r50"])
+        if len(vals) < recent + 2:
+            return None
+        new, old = vals[-recent:], vals[-recent - before:-recent]
+        a, b = sum(new) / len(new), sum(old) / len(old)
+        return {"recent": a, "avant": b, "variation": (a - b) / b if b else None, "n": len(vals)}
+
+    def context(self, sid, cid=None):
+        """Champs utilisables dans les étiquettes et le rapport (valeur absente = chaîne vide)."""
+        s = self.session(sid)
+        st = self.analyse(sid)[0]
+        ctx = {k: ("" if s[k] is None else s[k]) for k in s.keys()}
+        d = datetime.fromisoformat(s["debut"])
+        ctx.update(date=d.strftime("%d/%m/%Y"), heure=d.strftime("%H:%M"), session=s["uid"] or "", n=0, total="", moyenne="", derive="",
+                   cadran="", r50="", r95="", extreme="")
+        if st:
+            ctx.update(n=st["n"], total=st["carton"]["total"], moyenne=f"{st['carton']['moy']:.2f}", derive=f"{st['derive']:.1f}",
+                       cadran=st["cadran"], r50=f"{st['r50']:.1f}", r95=f"{st['r95']:.1f}", extreme=f"{st['extreme']:.1f}")
+        if cid:
+            c = self.card(cid)
+            ctx.update(carton=f"C{cid}", heure=datetime.fromisoformat(c["prise"]).strftime("%H:%M"))
+        for nom, val in self.champ_values(sid):
+            ctx[nom] = val
+        return ctx
 
     # ----- sauvegarde, restauration, diagnostic -----
     def backup(self, path):
@@ -582,7 +745,11 @@ class Store:
                     known.add(f)
                     if not (self.root / f).is_file():
                         out["manquants"].append(f)
-        for d in ("images", "originaux"):
+        for r in self.q("SELECT fichier FROM reference"):
+            known.add(r[0])
+            if not (self.root / r[0]).is_file():
+                out["manquants"].append(r[0])
+        for d in ("images", "originaux", "references"):
             for f in sorted((self.root / d).glob("*")) if (self.root / d).exists() else []:
                 if f.is_file() and f.relative_to(self.root).as_posix() not in known:
                     out["orphelins"].append(f.relative_to(self.root).as_posix())

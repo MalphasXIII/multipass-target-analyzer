@@ -67,6 +67,8 @@ Fausses couleurs, niveaux automatiques, histogramme, zoom.
 - 🗜️ **Archivage léger** : environ 100 Ko par carton validé (ou conserve l'original, au choix)
 - 🛟 **Données protégées** : corbeille, sauvegarde vérifiée par empreintes, restauration contrôlée, migrations avec copie préalable, diagnostic
 - 🔒 **Rien ne sort de ta machine** : ni compte, ni cloud
+- 🎯 **Balistique** : R50/CEP50, R95, σ radial, score si centré, corrections de tourelle (mm, MIL, MOA, clics)
+- 📓 **Fiche de séance** (arme, optique, munition, météo, ressenti, champs perso), **événements** regroupant des séances, photos annotées, comparaison côte à côte, contenu du rapport configurable
 - 📤 Export CSV et JSON ([formats](docs/FORMATS.md))
 
 ## Installer en 3 commandes
@@ -84,7 +86,7 @@ Sans git : « Code > Download ZIP », décompresser, puis `bash lancer.command`.
 
 Ensuite : envoie les photos **originales** sur le Mac (AirDrop), « Importer des photos », vérifie, valide.
 
-Tests : `python tests/test_i18n.py`, `python tests/test_donnees.py`, `python tests/test_bout_en_bout.py`.
+Tests : `python tests/test_i18n.py`, `python tests/test_donnees.py`, `python tests/test_bout_en_bout.py`, `python tests/test_interface.py`.
 Journal des versions : [CHANGELOG](CHANGELOG.md) · [dépendances](docs/DEPENDANCES.md) · [distribution](docs/DISTRIBUTION.md).
 
 ## Avant de te lancer

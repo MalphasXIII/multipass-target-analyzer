@@ -23,6 +23,14 @@ for name, key in sorted(used):
         if not text.strip() or fields(text) != fields(key):
             problems.append(f"{name}: champs/texte invalides en {lang} : {key[:60]!r}")
 
+# libellés passés à tr() par variable (listes de champs, options)
+os_env = __import__("os").environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from multipass import extras
+indirect = [l for _, l in extras.OPTION_LABELS] + [l for _, l in extras.FicheDialog.TEXT] + [l for _, l, *_ in extras.FicheDialog.NUM]
+for key in indirect:
+    if key not in i18n.TEXTS:
+        problems.append(f"extras.py: libellé non traduit : {key!r}")
+
 # repli : une clé inconnue ne doit jamais lever d'exception
 for code in i18n.LANGUAGES:
     i18n.current = code

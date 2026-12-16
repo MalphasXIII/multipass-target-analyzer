@@ -14,6 +14,7 @@ jobs:
       - run: python tests/test_i18n.py
       - run: python tests/test_donnees.py
       - run: python tests/test_bout_en_bout.py
+      - run: python tests/test_interface.py
       - run: HOME="$RUNNER_TEMP" ./installer_app.command
       - name: Vulnérabilités connues des dépendances (informatif)
         continue-on-error: true

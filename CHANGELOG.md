@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 2.1.0 — balistique, fiche de séance, événements
+- Mesures : R95, CEP50 (= R50), σ radial, score potentiel si centré ; corrections de tourelle en mm, MIL, MOA et clics (valeur du clic réglable), avec sens (gauche/droite, haut/bas).
+- Fiche de séance : arme, optique, zérotage, munition, lot, vitesse initiale, coefficient balistique (G1/G7), vent, température, luminosité, ressenti, champs personnalisés ; compteur de coups par arme et repère d'évolution du R50.
+- Événements (F04, F05, F09) : regroupement de séances, historique filtrable, notes, export groupé en ZIP (PDF + photos annotées, F08).
+- Photos : annotées avec bandeau de métadonnées (F01, F02), modèles d'étiquette personnalisables (F07), recadrage non destructif (F03).
+- Bibliothèque de documents de référence (F10), comparaison côte à côte de deux cartons (F11), contenu du rapport configurable bloc par bloc (F12).
+- Base : schéma 5 (migration automatique avec copie préalable). Tests : `test_interface.py`.
+- Non couvert : cibles hors carton 140 mm (FFTir, IPSC…), temps de tir par coup, modèle de chute balistique (le coefficient est enregistré et rapporté, pas calculé).
+
 ## 2.0.0 — intégrité et robustesse des données
 - Base : migrations numérotées (`PRAGMA user_version`), copie `multipass.db.avant-vN` avant toute migration, retour à la base d'origine si une migration échoue.
 - Sauvegarde : instantané SQLite cohérent, `manifest.json` (tailles, SHA-256, version, schéma), écriture atomique ; vérification et restauration dans un dossier neuf, contrôlée.

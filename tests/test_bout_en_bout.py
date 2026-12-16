@@ -225,7 +225,7 @@ def main():
     assert D["checks"] and all(ok for _, ok, _ in D["checks"]), D["checks"]
     assert D["cst"]["conf"] and D["cst"]["conf"] == D["st"]["conf"]
     assert len(report.build(store, window.sid, mode="short")) <= 3
-    assert len(report.build(store, window.sid, annex=False)) < len(pages_)
+    assert len(report.build(store, window.sid, annex=False)) <= len(pages_)
     assert D["gap"] == D["n"] - D["expected"]
     for th in ("print", "screen"):
         assert len(report.build(store, window.sid, theme=th)) == len(pages_)

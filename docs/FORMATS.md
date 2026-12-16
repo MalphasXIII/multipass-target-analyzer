@@ -4,9 +4,10 @@ Dossier des données : `~/Documents/MultipassTargetAnalyzer` (ou la variable `MU
 
 | Élément | Contenu |
 |---|---|
-| `multipass.db` | Base SQLite : `session`, `carton`, `impact`, `journal`, `rapport`, `distinct_pair`. Version de schéma dans `PRAGMA user_version` (actuellement 4). |
+| `multipass.db` | Base SQLite : `session` (fiche : optique, zérotage, munition, lot, vitesse, bc, bc_modele, vent, temperature, lumiere, ressenti, clic, clic_unite, evenement_id), `carton` (recadrage en fractions), `impact`, `journal`, `rapport`, `distinct_pair`, `evenement`, `champ` / `champ_valeur` (champs personnalisés), `reference`. Version de schéma dans `PRAGMA user_version` (actuellement 5). |
 | `images/` | Photo importée et carton redressé de chaque carton. |
 | `originaux/` | Photos d'origine conservées à la validation (si le réglage est actif). |
+| `references/` | Documents de référence ajoutés par l'utilisateur. |
 | `corbeille/` | Éléments supprimés (`meta.json` + fichiers), récupérables à la main jusqu'au vidage. |
 | `reglages.json` | Langue, thème, côté du carton, conservation des originaux. |
 | `multipass.db.avant-vN` | Copie de la base avant migration depuis la version N. |

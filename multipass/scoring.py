@@ -94,6 +94,21 @@ def group(shots, caliber=4.5):
     return out
 
 
+def correction(mx, my, distance, click=0.25, unit="MOA"):
+    """Correction de tourelle ramenant le point moyen sur le point visé.
+
+    1 mm à 1 m = 1 mrad ; 1 mrad = 3,4377 MOA. Renvoie, pour la dérive (droite +) et l'élévation (haut +), la valeur
+    à appliquer en mrad, en MOA et en clics de `click` `unit`."""
+    d = max(distance, 0.001)
+    out = {}
+    for axis, v in (("vent", -mx), ("hauteur", -my)):
+        mil = v / d
+        moa = mil * 3.4377
+        clicks = (mil if unit == "MIL" else moa) / click if click else 0.0
+        out[axis] = {"mm": v, "mil": mil, "moa": moa, "clics": clicks}
+    return out
+
+
 def stats(shots, caliber=4.5, distance=10.0, side=140.0):
     """shots : liste de (x, y)."""
     n = len(shots)
@@ -110,7 +125,11 @@ def stats(shots, caliber=4.5, distance=10.0, side=140.0):
     # cercle de confiance du point moyen : ≈ 2σ/√n, σ étant l'écart-type par axe (moyenne quadratique des deux axes)
     conf = 2 * math.hypot(stdev(xs), stdev(ys)) / math.sqrt(2 * n) if n > 2 else None
     significant = conf is not None and drift > conf
-    out = {"n": n, "mx": mx, "my": my, "derive": drift, "cadran": clock(mx, my),
+    srt = sorted(dev)
+    pos = 0.95 * (n - 1)                                    # centile 95 par interpolation linéaire entre rangs voisins
+    r95 = srt[int(pos)] + (srt[min(int(pos) + 1, n - 1)] - srt[int(pos)]) * (pos - int(pos))
+    out = {"n": n, "mx": mx, "my": my, "r95": r95, "sd_radial": pstdev(dev) if n > 1 else 0.0,
+           "cep50": r50, "corr": correction(mx, my, distance), "derive": drift, "cadran": clock(mx, my),
            "direction": direction(mx, my), "significative": significant, "conf": conf,
            "mrad": mean(dev), "r50": r50, "extreme": spread, "sx": sx, "sy": sy,
            "ecartes": [i for i, d in enumerate(dev) if n > 4 and d > 2.5 * r50],

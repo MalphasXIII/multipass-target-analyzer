@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import adjust, doublons, draw, i18n, report, scoring, theme, vision
+from . import adjust, doublons, draw, extras, i18n, report, scoring, theme, vision
 from .i18n import tr
 from .store import Store, restore_backup, verify_backup
 
@@ -262,6 +262,10 @@ class Window(QMainWindow):
         self.tabs.addTab(self.report_tab(), tr("Compte rendu"))
         self.tabs.addTab(self.synth_tab(), tr("Impacts cumulés"))
         self.tabs.addTab(self.progress_tab(), tr("Progression"))
+        self.events_tab = extras.EventsTab(self)
+        self.compare_tab = extras.CompareTab(self)
+        self.tabs.addTab(self.events_tab, tr("Événements"))
+        self.tabs.addTab(self.compare_tab, tr("Comparer"))
         self.tabs.addTab(self.settings_tab(), tr("Réglages"))
         self.tabs.currentChanged.connect(lambda _: self.refresh_views())
         split = QSplitter()
@@ -341,6 +345,8 @@ class Window(QMainWindow):
         self.button(v, tr("Pivoter de 90°"), self.rotate)
         self.button(v, tr("Relancer la détection"), self.redetect)
         self.button(v, tr("Voir la photo d'origine"), self.original)
+        self.button(v, tr("Recadrer (non destructif)…"), self.crop_card)
+        self.button(v, tr("Exporter la photo annotée…"), self.export_annotated)
         self.button(v, tr("Supprimer ce carton"), self.delete_card)
         help_ = QLabel(tr("Clic droit : retirer\nZoom : molette, pincement ou + / − · glisser le fond pour se déplacer\nImpact sélectionné : "
                           "flèches (0,1 mm), Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection"))
@@ -432,6 +438,8 @@ class Window(QMainWindow):
         self.annex.setChecked(True)
         self.annex.toggled.connect(lambda _: self.show_report())
         pick.addWidget(self.annex)
+        self.button(pick, tr("Fiche de séance…"), self.fiche)
+        self.button(pick, tr("Contenu du rapport…"), self.report_content)
         box = QWidget()
         box.setLayout(pick)
         box.setFixedWidth(190)
@@ -577,6 +585,12 @@ class Window(QMainWindow):
                            (tr("Exporter tout en CSV…"), self.export_csv), (tr("Exporter tout en JSON…"), self.export_json)):
             b = self.button(v, text, slot)
             b.setMaximumWidth(420)
+        self.labels_box = extras.LabelsBox(self.store)
+        self.refs_box = extras.ReferencesBox(self.store)
+        v.addWidget(self.labels_box)
+        v.addWidget(self.refs_box)
+        self.weapons = QLabel()
+        v.addWidget(self.weapons)
         self.refresh_storage()
         return w
 
@@ -584,10 +598,35 @@ class Window(QMainWindow):
         size = lambda p: sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) / 1e6 if p.exists() else 0
         self.storage.setText(tr("Occupation : {total:.1f} Mo, dont corbeille {trash:.1f} Mo ({n} éléments)",
                                 total=size(self.store.root), trash=size(self.store.root / "corbeille"), n=len(self.store.trash_list())))
+        self.refresh_weapons()
+
+    def refresh_weapons(self):
+        self.weapons.setText(tr("Coups tirés par arme : ") + " · ".join(f"{a} {n}" for a, n in self.store.shots_by_weapon()))
 
     def set_keep(self, on):
         self.store.keep_originals = on
         i18n.save_setting(self.store.root / "reglages.json", "originaux", on)
+
+    def fiche(self):
+        if self.sid and extras.FicheDialog(self.store, self.sid, self).exec():
+            self.refresh_views()
+
+    def report_content(self):
+        if extras.OptionsDialog(self.store, self).exec():
+            self.show_report()
+
+    def crop_card(self):
+        if self.cid and extras.CropDialog(self.store, self.cid, self).exec():
+            self.refresh_views()
+
+    def export_annotated(self):
+        if not self.cid:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), f"carton_{self.cid}_annote.png", "PNG (*.png)")
+        if path:
+            image = report.annotated_image(self.store, self.cid, extras.labels(self.store)[extras.current_label(self.store)])
+            if not image.save(path):
+                QMessageBox.warning(self, tr("Exporter"), tr("Écriture impossible ({error}).", error=path))
 
     def check_backup(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("Vérifier une sauvegarde…"), "", "Zip (*.zip)")
@@ -859,6 +898,10 @@ class Window(QMainWindow):
             self.show_cumulated()
         elif tab == 3:
             self.progress.setPixmap(self.progress_image())
+        elif tab == 4:
+            self.events_tab.refresh()
+        elif tab == 5:
+            self.compare_tab.fill()
 
     def fill_report_cards(self):
         if self.sid != self.report_sid:
@@ -885,7 +928,8 @@ class Window(QMainWindow):
         bar = self.report.verticalScrollBar()
         keep = bar.value()
         theme = self.theme.currentData()
-        self.report_doc = report.build(self.store, self.sid, only=self.report_only(), theme=theme, mode=self.format.currentData(), annex=self.annex.isChecked())
+        self.report_doc = report.build(self.store, self.sid, only=self.report_only(), theme=theme, mode=self.format.currentData(), annex=self.annex.isChecked(),
+                                       options=extras.report_options(self.store))
         self.report_images = self.report_doc.images()
         self.report_box.setStyleSheet("background: %s;" % ("#2A2F36" if theme == "print" else "#0A121F"))
         for _ in self.report_images:
@@ -938,7 +982,8 @@ class Window(QMainWindow):
         name = tr("Compte rendu {date}.pdf", date=report.when(self.store.session(self.sid)["debut"], "%Y-%m-%d"))
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), name, "PDF (*.pdf)")
         if path:
-            report.export_pdf(self.store, self.sid, path, self.report_only(), self.format.currentData(), self.annex.isChecked())
+            report.export_pdf(self.store, self.sid, path, self.report_only(), self.format.currentData(), self.annex.isChecked(),
+                              extras.report_options(self.store))
             self.show_report()
 
     def export_csv(self):

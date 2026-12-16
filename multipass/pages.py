@@ -392,7 +392,9 @@ def clip_image(p, img, x, y, size):
     path.addRoundedRect(QRectF(x, y, size, size), 6, 6)
     p.save()
     p.setClipPath(path)
-    p.drawImage(QRectF(x, y, size, size), img)
+    k = min(size / img.width(), size / img.height())             # image recadrée : on garde ses proportions
+    w, h = img.width() * k, img.height() * k
+    p.drawImage(QRectF(x + (size - w) / 2, y + (size - h) / 2, w, h), img)
     p.restore()
     p.setPen(QPen(T.line, 1.5))
     p.setBrush(Qt.NoBrush)

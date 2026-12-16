@@ -176,3 +176,12 @@ l'exécute sur macOS à chaque push.
 ## Réglages, sauvegardes et corbeille
 
 L'onglet **Réglages** regroupe : la conservation des photos d'origine à la validation, la sauvegarde (ZIP avec empreintes), sa vérification, la restauration dans un dossier vide, le diagnostic (intégrité de la base, fichiers manquants ou orphelins), le vidage de la corbeille et les exports. Supprimer un carton ou une séance déplace ses photos dans `corbeille/` ; rien n'est détruit avant « Vider la corbeille ». Au lancement d'une version plus récente, la base est migrée après une copie `multipass.db.avant-vN`. La liste des séances se filtre par date, lieu, titre ou notes.
+
+## Fiche de séance, événements, photos annotées
+
+- **Fiche de séance…** (onglet Compte rendu) : matériel, munition, vitesse, coefficient, conditions, ressenti, champs personnalisés. Une donnée non saisie apparaît « n.d. » dans le rapport, jamais comme un zéro.
+- **Réglage et balistique** : la correction ramène le point moyen sur le point visé (distance de la séance, 1 mm à 1 m = 1 MIL). Le clic se règle dans la fiche. Pas de modèle de chute : le coefficient balistique est consigné, pas calculé.
+- **Contenu du rapport…** : active ou non chaque bloc (matériel, balistique, mesures, observations, détail des cartons, qualité, contrôles, journal, historique, notes).
+- **Événements** : regroupe des séances (match, entraînement), filtre par texte, dates ou arme, notes, export ZIP (PDF de chaque séance + photos annotées).
+- **Recadrer** (onglet Cartons) : non destructif, les images ne changent pas ; **Exporter la photo annotée** applique le modèle d'étiquette choisi dans Réglages.
+- **Comparer** : deux cartons côte à côte avec leurs mesures et l'écart.

@@ -134,4 +134,64 @@ for code in ("fr", "en", "hi"):
 i18n.current = "fr"
 report.export_pdf(s3, sid4, tmp / "vide.pdf")
 assert (tmp / "vide.pdf").stat().st_size > 1000
+# 10. audit fonctionnel : métriques, corrections de tourelle, fiche, événements, champs, références, recadrage, annotations, options
+from multipass import scoring
+sx = scoring.stats([(2, 1), (3, 2), (1, 0), (2, 3), (4, 1)], 4.5, 10, 140)
+assert sx["r95"] >= sx["r50"] > 0 and sx["sd_radial"] >= 0 and sx["cep50"] == sx["r50"]
+c = scoring.correction(5.0, -3.0, 10, click=0.25, unit="MOA")        # impacts à droite et en bas : corriger à gauche et vers le haut
+assert c["vent"]["mm"] == -5.0 and c["hauteur"]["mm"] == 3.0
+assert abs(c["vent"]["mil"] + 0.5) < 1e-9 and abs(c["vent"]["moa"] + 0.5 * 3.4377) < 1e-6 and abs(c["vent"]["clics"] + 0.5 * 3.4377 / 0.25) < 1e-6
+
+s5, sid5, cid5 = fresh("fiche")
+for k, v in (("optique", "6x"), ("vitesse", 150.0), ("bc", 0.02), ("bc_modele", "G7"), ("munition", "X"), ("lot", "L1")):
+    s5.set("session", sid5, k, v)
+champ = s5.champ_add("Humidité")
+s5.champ_set(sid5, champ, "60 %")
+s5.champ_set(sid5, champ, "62 %")
+assert s5.champ_values(sid5) == [("Humidité", "62 %")]
+ctx = s5.context(sid5, cid5)
+assert ctx["optique"] == "6x" and ctx["Humidité"] == "62 %" and ctx["carton"] == f"C{cid5}"
+assert report.label_text("{lot} {inconnu} {vent}", ctx) == "L1 n.d. n.d."           # absent = n.d., jamais 0
+
+ev = s5.event_create("Match du dimanche", "2026-12-13", "Notes de match")
+s5.event_assign(sid5, ev)
+assert [e["nom"] for e in s5.events(text="dimanche")] == ["Match du dimanche"]
+assert s5.events(text="introuvable") == [] and s5.events(date_from="2099-01-01") == [] and s5.events(arme="crosman")
+n = report.export_event(s5, ev, tmp / "evenement.zip")
+with zipfile.ZipFile(tmp / "evenement.zip") as z:
+    names = z.namelist()
+assert any(x.endswith(".pdf") for x in names) and any(x.endswith("_annote.png") for x in names) and "notes.txt" in names
+s5.event_delete(ev)
+assert s5.q("SELECT evenement_id FROM session")[0][0] is None and s5.q("SELECT count(*) FROM session")[0][0] == 1
+
+s5.set_crop(cid5, (0.1, 0.1, 0.9, 0.9))
+assert s5.crop(cid5) == [0.1, 0.1, 0.9, 0.9]
+full = report.annotated_image(s5, cid5, crop=False)
+cropped = report.annotated_image(s5, cid5, crop=True)
+assert cropped.width() < full.width()
+try:
+    s5.set_crop(cid5, (0.4, 0.4, 0.5, 0.5))
+    raise SystemExit("recadrage minuscule accepté")
+except ValueError:
+    pass
+s5.set_crop(cid5, None)
+assert s5.crop(cid5) is None
+
+ref = tmp / "modele.txt"
+ref.write_text("fiche")
+rid = s5.reference_add(ref, "Carton modèle")
+assert s5.references()[0]["nom"] == "Carton modèle" and (s5.root / s5.references()[0]["fichier"]).exists()
+assert s5.diagnostic()["ok"]
+s5.reference_delete(rid)
+assert not s5.references()
+
+full_doc, light = report.build(s5, sid5), report.build(s5, sid5, options={"fiche": False, "balistique": False, "detail": False, "historique": False})
+assert len(light) < len(full_doc)
+for code in ("en", "hi"):
+    i18n.current = code
+    assert report.build(s5, sid5)
+i18n.current = "fr"
+s5.export_json(tmp / "fiche.json")
+data = __import__("json").loads((tmp / "fiche.json").read_text())
+assert data["seances"][0]["champs_personnalises"] == {"Humidité": "62 %"} and data["seances"][0]["optique"] == "6x"
 print("OK")
