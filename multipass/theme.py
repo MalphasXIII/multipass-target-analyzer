@@ -79,7 +79,7 @@ QToolButton::menu-indicator {{ image: none; }}
 QLineEdit, QDoubleSpinBox, QSpinBox, QDateTimeEdit, QComboBox, QPlainTextEdit {{ background: {p['surface']}; color: {p['text']}; border: 1px solid {p['line']};
     border-radius: {R['field']}px; padding: 0 10px; min-height: {bh - 2}px; selection-background-color: {p['accent']}; selection-color: {p['on_accent']}; }}
 QPlainTextEdit {{ padding: 8px 10px; }}
-QLineEdit {{ min-width: 72px; }}
+QLineEdit {{ min-width: 60px; }}
 QLineEdit:hover, QDoubleSpinBox:hover, QSpinBox:hover, QDateTimeEdit:hover, QComboBox:hover {{ border-color: {p['line_strong']}; }}
 QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QDateTimeEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {p['accent']}; }}
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {p['disabled']}; }}

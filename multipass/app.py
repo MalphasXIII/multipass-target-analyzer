@@ -262,7 +262,8 @@ class Window(QMainWindow):
         self.heading(lv, tr("Séances"))
         self.button(lv, tr("Importer des photos…"), self.import_dialog, variant="primary", icon="importer")
         self.search = QLineEdit()
-        self.search.setPlaceholderText(tr("Rechercher (date, lieu, titre, notes)…"))
+        self.search.setPlaceholderText(tr("Rechercher…"))
+        self.search.setToolTip(tr("Rechercher (date, lieu, titre, notes)…"))
         self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName(tr("Rechercher"))
         self.search.textChanged.connect(lambda _: self.reload_sessions(self.sid))
@@ -477,7 +478,7 @@ class Window(QMainWindow):
         help_.setWordWrap(True)
         help_.setStyleSheet(f"color: {theme.MUTED}")
         v.addWidget(help_)
-        side.setFixedWidth(310)
+        side.setFixedWidth(340)
         h.addWidget(side)
         return w
 
@@ -520,22 +521,25 @@ class Window(QMainWindow):
         w = QWidget()
         v = QVBoxLayout(w)
         form = QHBoxLayout()
+        form2 = QHBoxLayout()
         self.fields = {}
         for key, label in (("titre", tr("Titre")), ("lieu", tr("Lieu")), ("arme", tr("Arme")), ("plomb", tr("Plomb")), ("notes", tr("Notes"))):
             form.addWidget(QLabel(label))
             e = QLineEdit()
             e.editingFinished.connect(lambda k=key: self.save_session(k, self.fields[k].text()))
             self.fields[key] = e
-            form.addWidget(e, 2 if key == "notes" else 1)
+            form.addWidget(e, 3 if key == "notes" else 2)
         for key, label, lo, hi in (("cote", tr("Carton (mm)"), 50, 600), ("distance", tr("Distance (m)"), 1, 100), ("calibre", tr("Calibre (mm)"), 2, 12)):
-            form.addWidget(QLabel(label))
+            form2.addWidget(QLabel(label))
             s = QDoubleSpinBox()
             s.setRange(lo, hi)
             s.setKeyboardTracking(False)
             s.valueChanged.connect(lambda val, k=key: self.save_session(k, val))
             self.fields[key] = s
-            form.addWidget(s)
+            form2.addWidget(s)
+        form2.addStretch(1)
         v.addLayout(form)
+        v.addLayout(form2)
         body = QHBoxLayout()
         pick = QVBoxLayout()
         pick.addWidget(QLabel(tr("Cartons du groupement")))
@@ -564,9 +568,10 @@ class Window(QMainWindow):
         pick.addWidget(self.annex)
         self.button(pick, tr("Fiche de séance…"), self.fiche)
         self.button(pick, tr("Contenu du rapport…"), self.report_content)
+        self.button(pick, tr("Exporter en PDF…"), self.export_pdf, variant="primary", icon="export")
         box = QWidget()
         box.setLayout(pick)
-        box.setFixedWidth(190)
+        box.setFixedWidth(240)
         body.addWidget(box)
         self.report = QScrollArea()
         self.report.setWidgetResizable(True)
@@ -579,7 +584,6 @@ class Window(QMainWindow):
         body.addWidget(self.report, 1)
         v.addLayout(body, 1)
         self.report_off, self.report_sid = set(), None
-        self.button(v, tr("Exporter en PDF…"), self.export_pdf)
         return w
 
     def synth_tab(self):

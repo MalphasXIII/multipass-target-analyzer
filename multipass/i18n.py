@@ -563,4 +563,5 @@ TEXTS = {
     'Analyse locale de cartons de tir : détection multipasse, statistiques, comptes rendus. Aucune donnée ne quitte ton ordinateur.': ('Local analysis of target cards: multi-pass detection, statistics, reports. No data leaves your computer.', 'लक्ष्य कार्ड का स्थानीय विश्लेषण: बहु-पास पहचान, आँकड़े, रिपोर्ट। कोई डेटा आपके कंप्यूटर से बाहर नहीं जाता।'),
     'Aucun résultat pour cette recherche.': ('No results for this search.', 'इस खोज का कोई परिणाम नहीं।'),
     "Aucune séance pour l'instant. Importe les photos de tes cartons pour commencer.": ('No session yet. Import photos of your target cards to get started.', 'अभी कोई सत्र नहीं। शुरू करने के लिए अपने कार्ड की फ़ोटो आयात करें।'),
+    'Rechercher…': ('Search…', 'खोजें…'),
 }
