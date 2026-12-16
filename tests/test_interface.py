@@ -56,6 +56,15 @@ assert s.crop(cid)[0] == 0.1
 extras.CropDialog(s, cid).reset()
 assert s.crop(cid) is None
 
+# export PDF tel que le bouton l'appelle (régression : options transmises)
+s.set("carton", cid, "valide", 1)
+w = A.Window(s)
+w.reload_sessions(sid)
+A.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(tmp / "bouton.pdf"), ""))
+w.export_pdf()
+assert (tmp / "bouton.pdf").stat().st_size > 5000
+w.close()
+
 lab = extras.LabelsBox(s)
 lab.edit.setPlainText("{date} {total}")
 i18n.save_setting(s.root / "reglages.json", "etiquettes", {"Perso": "{date} {total}"})

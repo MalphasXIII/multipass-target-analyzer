@@ -604,9 +604,9 @@ def methods():
     ]
 
 
-def export_pdf(store, sid, path, only=None, mode="full", annex=True):
+def export_pdf(store, sid, path, only=None, mode="full", annex=True, options=None):
     """PDF vectoriel en thème impression ; enregistre une version du rapport dans la base."""
-    doc = build(store, sid, only=only, theme="print", mode=mode, annex=annex)
+    doc = build(store, sid, only=only, theme="print", mode=mode, annex=annex, options=options)
     s = store.session(sid)
     doc.pdf(path, title=f"Session Analysis Report {doc_id(s)}")
     store.log_report(sid, "pdf " + ("synthétique" if mode == "short" else "complet"), path)
