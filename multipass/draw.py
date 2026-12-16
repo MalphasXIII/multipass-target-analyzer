@@ -28,12 +28,13 @@ def shot_mark(p, pos, r, color, label=""):
         p.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, label)
 
 
-def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0, extent=False):
+def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0, extent=False, dark=False):
     """Synthèse de tous les impacts sur une cible vierge."""
     img = QImage(size, size, QImage.Format_ARGB32)
-    img.fill(QColor("white"))
+    img.fill(QColor("#17263B" if dark else "white"))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
+    line = QColor("#94A3B8") if dark else QColor("black")
     r1 = scoring.radius(face, 1, side)
     k = size / 2 / (max([r1] + [math.hypot(*s) + 3 for s in shots]))
     c = QPointF(size / 2, size / 2)
@@ -43,16 +44,17 @@ def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0
 
     black = scoring.radius(face, 7, side) * k
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(35, 35, 40))
+    p.setBrush(QColor(8, 14, 26) if dark else QColor(35, 35, 40))
     p.drawEllipse(c, black, black)
     p.setBrush(Qt.NoBrush)
     for v in range(1, 11):
         r = scoring.radius(face, v, side) * k
-        p.setPen(QPen(QColor("white") if r < black - 1 else QColor("black"), 1.5))
+        p.setPen(QPen(QColor("white") if r < black - 1 else line, 1.5))
         p.drawEllipse(c, r, r)
         if v < 9:
             step = scoring.radius(face, v, side) - scoring.radius(face, v + 1, side)
             p.setFont(font(step * k * .45))
+            p.setPen(line)
             y = -(scoring.radius(face, v, side) - step / 2)
             p.drawText(QRectF(c.x() - 20, c.y() + y * k - 12, 40, 24), Qt.AlignCenter, str(v))
     if heat:
@@ -95,18 +97,21 @@ def plot(shots, st, size=900, face="carton", heat=False, caliber=4.5, side=140.0
 
 
 def line_chart(title, labels, values, width=900, height=240):
+    """Courbe de progression, aux couleurs de l'application."""
     img = QImage(width, height, QImage.Format_ARGB32)
-    img.fill(QColor("white"))
+    img.fill(QColor("#17263B"))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
+    gold, ink, muted, line = QColor("#D49B35"), QColor("#F1F5F9"), QColor("#94A3B8"), QColor("#2C3C54")
     p.setFont(font(15, True))
-    p.drawText(12, 22, title)
+    p.setPen(ink)
+    p.drawText(14, 26, title)
     p.setFont(font(12))
     if values:
         lo, hi = min(values), max(values)
         pad = (hi - lo) * .15 or 1
         lo, hi = lo - pad, hi + pad
-        area = QRectF(60, 40, width - 90, height - 75)
+        area = QRectF(60, 44, width - 90, height - 80)
 
         def pt(i, v):
             x = area.center().x() if len(values) == 1 else area.left() + i * area.width() / (len(values) - 1)
@@ -115,21 +120,22 @@ def line_chart(title, labels, values, width=900, height=240):
         for g in range(4):
             v = lo + (hi - lo) * g / 3
             y = pt(0, v).y()
-            p.setPen(QColor(215, 215, 215))
+            p.setPen(line)
             p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-            p.setPen(QColor("black"))
+            p.setPen(muted)
             p.drawText(8, int(y) + 4, f"{v:.1f}")
-        p.setPen(QPen(BLUE, 2.5))
+        p.setPen(QPen(gold, 2.5))
         for i in range(1, len(values)):
             p.drawLine(pt(i - 1, values[i - 1]), pt(i, values[i]))
         step = max(1, len(values) // 8)
         for i, v in enumerate(values):
-            p.setPen(QPen(BLUE, 2.5))
-            p.setBrush(QColor("white"))
-            p.drawEllipse(pt(i, v), 4, 4)
+            p.setPen(QPen(gold, 2.5))
+            p.setBrush(QColor("#17263B"))
+            p.drawEllipse(pt(i, v), 4.5, 4.5)
             if i % step == 0:
-                p.setPen(QColor("black"))
+                p.setPen(muted)
                 p.drawText(QRectF(pt(i, v).x() - 40, area.bottom() + 8, 80, 18), Qt.AlignCenter, labels[i])
-                p.drawText(QRectF(pt(i, v).x() - 30, pt(i, v).y() - 22, 60, 16), Qt.AlignCenter, f"{v:.1f}")
+                p.setPen(ink)
+                p.drawText(QRectF(pt(i, v).x() - 30, pt(i, v).y() - 24, 60, 16), Qt.AlignCenter, f"{v:.1f}")
     p.end()
     return img

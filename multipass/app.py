@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QProgressDialog, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import adjust, doublons, draw, i18n, report, scoring, vision
+from . import adjust, doublons, draw, i18n, report, scoring, theme, vision
 from .i18n import tr
 from .store import Store
 
@@ -342,7 +342,7 @@ class Window(QMainWindow):
         help_ = QLabel(tr("Clic droit : retirer\nZoom : molette, pincement ou + / − · glisser le fond pour se déplacer\nImpact sélectionné : "
                           "flèches (0,1 mm), Maj+flèches (1 mm), Suppr\nOrange : à vérifier\nAprès avoir changé « Plombs tirés » : relancer la détection"))
         help_.setWordWrap(True)
-        help_.setStyleSheet("color: gray")
+        help_.setStyleSheet(f"color: {theme.MUTED}")
         v.addWidget(help_)
         side.setFixedWidth(310)
         h.addWidget(side)
@@ -504,7 +504,7 @@ class Window(QMainWindow):
         first = picked[0][0] if picked else None
         cote = first["cote"] if first else 140
         st = scoring.stats(shots, first["calibre"], first["distance"], cote) if shots else None
-        img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote)
+        img = draw.plot(shots, st, face="issf" if self.issf.isChecked() else "carton", heat=self.heat.isChecked(), side=cote, dark=True)
         size = max(300, min(self.tabs.width() - 260, self.tabs.height() - 130))
         self.synth.setPixmap(QPixmap.fromImage(img).scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         if not st:
@@ -515,7 +515,7 @@ class Window(QMainWindow):
         text = tr("{s} séance(s) · {n} plombs · moyenne {card:.2f} (ISSF {issf:.2f}) · dérive {drift:.1f} mm à {clock} · R50 {r50:.1f} mm",
                   s=len(picked), n=st["n"], card=mean["carton"], issf=mean["issf"], drift=st["derive"], clock=st["cadran"], r50=st["r50"])
         if len({(s["distance"], s["cote"]) for s, _, _ in picked}) > 1:
-            text += f"<br><span style='color:#d97706'>{tr('Distances ou cartons différents : groupement peu comparable.')}</span>"
+            text += f"<br><span style='color:#D49B35'>{tr('Distances ou cartons différents : groupement peu comparable.')}</span>"
         self.synth_text.setText(text)
 
     def split_session(self):
@@ -624,7 +624,7 @@ class Window(QMainWindow):
         st = scoring.stats([(r["x"], r["y"]) for r in rows], s["calibre"], s["distance"], s["cote"])
         lines = [tr("<b>{n} impacts</b> sur {expected}", n=len(rows), expected=c["attendus"])]
         if len(rows) != c["attendus"]:
-            lines.append(f"<span style='color:#d97706'>{tr('Compte différent : à corriger.')}</span>")
+            lines.append(f"<span style='color:#D49B35'>{tr('Compte différent : à corriger.')}</span>")
         if st:
             lines += [tr("Carton : <b>{total}</b> ({dec:.1f})", total=st["carton"]["total"], dec=st["carton"]["dec"]),
                       tr("Éq. ISSF : <b>{total}</b> ({dec:.1f})", total=st["issf"]["total"], dec=st["issf"]["dec"]),
@@ -634,14 +634,14 @@ class Window(QMainWindow):
                 b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
                 conf = tr("confiance {c:.0%}", c=r["confiance"] if r["confiance"] is not None else 1.0) + (" " + tr("(manuel)") if r["manuel"] else "")
                 line = f"{i}. {a[1]:.1f} · ISSF {b[1]:.1f} · {conf}"
-                lines.append(f"<span style='color:#d97706'>{line}</span>" if r["douteux"] else line)
+                lines.append(f"<span style='color:#D49B35'>{line}</span>" if r["douteux"] else line)
         geom = json.loads(c["geom"])
         lines.append("<br>" + tr("Calibrage degré 2 : {a:.2f} → {b:.2f} mm", a=geom["rms"][0], b=geom["rms"][1])
                      + "<br>" + tr("Centre sur la photo : {x:.0f} × {y:.0f} px", x=geom["center"][0], y=geom["center"][1]))
         if c["source_date"] != "photo":
             lines.append(f"<i>{tr('Heure reprise du fichier : vérifie-la.')}</i>")
         hits = self.twins.get(self.cid, [])
-        lines[1:1] = [f"<span style='color:#dc2626'><b>{doublons.describe(self.store, h)}</b></span>" for h in hits]
+        lines[1:1] = [f"<span style='color:#E0786F'><b>{doublons.describe(self.store, h)}</b></span>" for h in hits]
         self.distinct.setVisible(bool(hits))
         self.summary.setText("<br>".join(lines))
 
@@ -843,7 +843,7 @@ class Window(QMainWindow):
                   (tr("Groupement R50 (mm) : plus bas = mieux"), [st["r50"] for _, st in rows])]
         images = [draw.line_chart(t, labels, v) for t, v in charts]
         out = QImage(900, 240 * len(images), QImage.Format_ARGB32)
-        out.fill(QColor("white"))
+        out.fill(QColor("#17263B"))
         p = QPainter(out)
         for i, im in enumerate(images):
             p.drawImage(0, 240 * i, im)
@@ -898,5 +898,6 @@ def start(store, previous=None):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Multipass Target Analyzer")
+    theme.apply(app)
     start(Store())
     sys.exit(app.exec())
