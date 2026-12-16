@@ -75,6 +75,9 @@ def main():
     assert byid[sid0]["confiance"] == 1.0 and byid[sid0]["manuel"]
     assert byid[new]["confiance"] == 1.0 and byid[new]["manuel"]
     assert not any(r["manuel"] for i, r in byid.items() if i not in (sid0, new))
+    assert byid[sid0]["conf_algo"] is not None and byid[new]["conf_algo"] is None     # la confiance du moteur est conservée
+    kinds = [j["nature"] for j in store.q("SELECT nature FROM journal WHERE session_id=?", store.card(window.cid)["session_id"])]
+    assert "déplacement" in kinds and "ajout" in kinds, kinds
     store.delete_shot(new)
     store.restore(window.cid, store.snapshot(window.cid))
 
@@ -221,6 +224,9 @@ def main():
     D = controle.collect(store, window.sid)
     assert D["checks"] and all(ok for _, ok, _ in D["checks"]), D["checks"]
     assert D["cst"]["conf"] and D["cst"]["conf"] == D["st"]["conf"]
+    assert len(report.build(store, window.sid, mode="short")) <= 3
+    assert len(report.build(store, window.sid, annex=False)) < len(pages_)
+    assert D["gap"] == D["n"] - D["expected"]
     for th in ("print", "screen"):
         assert len(report.build(store, window.sid, theme=th)) == len(pages_)
     report.build(store, window.sid, theme="print")

@@ -74,10 +74,20 @@ def card_image(store, card, caliber=4.5, st=None):
     return img
 
 
-def _sig(st):
+def _sig(st, short=False):
+    """Position de la dérive par rapport au cercle indicatif (ce n'est pas un test statistique)."""
     if st["conf"] is None:
         return ND
-    return tr("oui") if st["significative"] else tr("non")
+    if short:
+        return tr("hors") if st["significative"] else tr("dans")
+    return tr("hors du cercle") if st["significative"] else tr("dans le cercle")
+
+
+def long_date(iso):
+    from PySide6.QtCore import QDate, QLocale
+    from . import i18n
+    d = datetime.fromisoformat(iso)
+    return QLocale(i18n.current).toString(QDate(d.year, d.month, d.day), "d MMMM yyyy")
 
 
 def _card_block(D, x, se, store):
@@ -86,13 +96,13 @@ def _card_block(D, x, se, store):
     rows = (len(pts) + 1) // 2
     photo = card_image(store, c, s["calibre"], se)
     g = se["groupe"]
-    status = tr("ESSAI") if c["essai"] else tr("VALIDÉ") if c["valide"] else tr("NON VALIDÉ")
+    status = tr("ESSAI") if c["essai"] else tr("VALIDÉ") if c["valide"] else tr("À VÉRIFIER")
     h = 56 + 380 + 20 + 34 + rows * 34 + 26 + GAP_CARD
 
     def draw_(p, X, Y, w):
         pages.text(p, X, Y, 140, 44, card_id(c), 12, "bold", T.ink, mono=True)
         pages.text(p, X + 120, Y, 520, 44, tr("Carton {n} · {time}", n=n, time=when(c["prise"], "%H:%M")), 11, "semibold", T.ink)
-        col = T.ok if c["valide"] and not c["essai"] else T.accent if c["essai"] else T.muted
+        col = T.ok if c["valide"] and not c["essai"] else T.muted
         sw = pages.width_of(status, 8, "semibold") + 28
         p.setPen(QPen(col, 1.5))
         p.setBrush(Qt.NoBrush)
@@ -109,10 +119,10 @@ def _card_block(D, x, se, store):
             pages.text(p, cx, y0, rw / 3, 24, lab.upper(), 7.5, "medium", T.muted)
             pages.value_unit(p, cx, y0 + 24, val, unit, 20)
         # indicateurs
-        met = [(tr("Dérive"), num(se["derive"], ".1f", " mm")), (tr("Cercle de confiance"), "±" + num(se["conf"], ".1f", " mm")),
+        met = [(tr("Dérive"), num(se["derive"], ".1f", " mm")), (tr("Cercle indicatif"), "±" + num(se["conf"], ".1f", " mm")),
                ("R50", num(se["r50"], ".1f", " mm")), (tr("Rayon moyen"), num(se["mrad"], ".1f", " mm")),
                (tr("Écart extrême"), num(se["extreme"], ".1f", " mm")), ("σ X / σ Y", f"{se['sx']:.1f} / {se['sy']:.1f}"),
-               (tr("Point moyen X / Y"), f"{se['mx']:+.1f} / {se['my']:+.1f}"), (tr("Dérive significative"), _sig(se))]
+               (tr("Point moyen X / Y"), f"{se['mx']:+.1f} / {se['my']:+.1f}"), (tr("Dérive / cercle"), _sig(se, True))]
         for i, (lab, val) in enumerate(met):
             cx, cy = rx + (i % 4) * rw / 4, y0 + 84 + (i // 4) * 62
             pages.text(p, cx, cy, rw / 4, 24, lab, 7.5, "regular", T.muted)
@@ -124,7 +134,7 @@ def _card_block(D, x, se, store):
         pages.text(p, rx + 150, dy + 12, 120, 22, tr("Dérive").upper(), 7.5, "medium", T.muted)
         pages.text(p, rx + 150, dy + 36, 140, 36, num(se["derive"], ".1f", " mm"), 12, "semibold", T.ink, mono=True)
         pages.text(p, rx + 150, dy + 72, 150, 30, tr("à {clock}", clock=se["cadran"]), 9, "regular", T.text)
-        pages.text(p, rx + 150, dy + 100, 150, 30, "±" + num(se["conf"], ".1f", " mm"), 9, "regular", T.accent, mono=True)
+        pages.text(p, rx + 150, dy + 100, 150, 30, "±" + num(se["conf"], ".1f", " mm"), 9, "regular", T.text, mono=True)
         pages.text(p, rx + 150, dy + 124, 150, 26, tr("échelle {s:g} mm", s=max(10, math.ceil((se["derive"] + (se["conf"] or 0)) * 1.15 / 5) * 5)),
                    7.5, "regular", T.muted)
         gx = rx + rw / 2 + 12
@@ -138,8 +148,8 @@ def _card_block(D, x, se, store):
                 pages.text(p, gx + 150, dy + 88, 150, 46, f"{el['d1']:.0f}×{el['d2']:.0f} mm · {el['angle']:.0f}°", 8, "regular", T.muted, mono=True, wrap=True)
         # plombs
         ty = y0 + 380 + 22
-        heads = ("#", tr("Carton"), "ISSF", tr("Dist."), "", tr("Dir."), tr("Conf."))
-        offs = (0, 40, 120, 195, 290, 322, 392)
+        heads = ("#", tr("Carton"), "ISSF", tr("Dist."), "", tr("Dir."), tr("Conf. algo"), tr("Origine"))
+        offs = (0, 30, 92, 148, 238, 262, 318, 404)
         for half in range(2):
             hx = X + half * (w / 2 + 6)
             for off, hd in zip(offs, heads):
@@ -151,15 +161,16 @@ def _card_block(D, x, se, store):
             a = scoring.score(sx, sy, "carton", s["calibre"], s["distance"], s["cote"])[1]
             b = scoring.score(sx, sy, "issf", s["calibre"], s["distance"], s["cote"])[1]
             pages.text(p, hx, ry, 36, 34, k + 1, 9, "regular", T.muted, mono=True)
-            pages.text(p, hx + 40, ry, 74, 34, f"{a:.1f}", 9.5, "medium", T.ink, mono=True)
-            pages.text(p, hx + 120, ry, 70, 34, f"{b:.1f}", 9, "regular", T.text, mono=True)
-            pages.text(p, hx + 195, ry, 90, 34, f"{math.hypot(sx, sy):.1f} mm", 9, "regular", T.text, mono=True)
-            pages.arrow_icon(p, QPointF(hx + 304, ry + 17), 12, sx, sy)
-            pages.text(p, hx + 322, ry, 70, 34, scoring.clock(sx, sy), 9, "regular", T.text)
-            conf = 1.0 if r["confiance"] is None else r["confiance"]
-            low = not r["manuel"] and conf < controle.detection.SURE
-            pages.text(p, hx + 392, ry, 100, 34, f"{conf:.0%}" + (" M" if r["manuel"] else ""), 9, "regular",
-                       T.accent if low else T.text, mono=True)
+            pages.text(p, hx + 30, ry, 60, 34, f"{a:.1f}", 9.5, "medium", T.ink, mono=True)
+            pages.text(p, hx + 92, ry, 56, 34, f"{b:.1f}", 9, "regular", T.text, mono=True)
+            pages.text(p, hx + 148, ry, 90, 34, f"{math.hypot(sx, sy):.1f} mm", 9, "regular", T.text, mono=True)
+            pages.arrow_icon(p, QPointF(hx + 250, ry + 17), 12, sx, sy)
+            pages.text(p, hx + 262, ry, 56, 34, scoring.clock(sx, sy), 9, "regular", T.text)
+            conf = controle.algo_conf(r)
+            low = conf is not None and not r["manuel"] and conf < controle.detection.SURE
+            pages.text(p, hx + 318, ry, 80, 34, pct(conf) if conf is not None else NA, 9, "regular", T.bad if low else T.text, mono=True)
+            origin = tr("Auto") if not r["manuel"] else tr("Corrigé") if r["conf_algo"] is not None else tr("Manuel")
+            pages.text(p, hx + 404, ry, 110, 34, origin, 8.5, "regular", T.ink if r["manuel"] else T.muted)
             pages.hline(p, hx, ry + 33, w / 2 - 14, T.line, 1)
     return pages.Block(h, draw_)
 
@@ -167,7 +178,7 @@ def _card_block(D, x, se, store):
 GAP_CARD = 30
 
 
-def build(store, sid, only=None, theme="print"):
+def build(store, sid, only=None, theme="print", mode="full", annex=True):
     """Construit le document paginé (pages.Doc). only : cartons retenus pour le groupement et le point moyen."""
     T.use(theme)
     D = controle.collect(store, sid, only)
@@ -182,7 +193,10 @@ def build(store, sid, only=None, theme="print"):
              date=when(s["debut"], "%d/%m/%Y"), dist=s["distance"], cal=s["calibre"], side=s["cote"])
 
     # ---------- 01 synthèse ----------
-    B(pages.title_block(f"SESSION ANALYTICS / {year}", "Session Analysis Report", sub, when(s["debut"], "%d/%m/%Y")))
+    B(pages.title_block("MULTIPASS TARGET ANALYZER", f"V{__version__}", "Session Analysis Report", sub, did, long_date(s["debut"])))
+    B(pages.kpi_row([(tr("Images"), str(D["imported"]), "", ""), (tr("Cartons détaillés"), str(len(D["used"])), "", ""),
+                     (tr("Validation humaine"), pct(D["validated"] / D["imported"] if D["imported"] else None), "",
+                      tr("{a} / {b} cartons validés", a=D["validated"], b=D["imported"]))], 18))
     B(pages.section("01", tr("Synthèse"), False))
     if not st:
         B(pages.para(tr("Aucun impact à analyser dans cette séance.")))
@@ -193,33 +207,47 @@ def build(store, sid, only=None, theme="print"):
                          (tr("Dérive"), num(cst["derive"], ".1f"), "mm", tr("à {c} du centre", c=cst["cadran"])),
                          ("R50", num(cst["r50"], ".1f"), "mm", tr("rayon contenant la moitié des impacts"))]))
         B(pages.kpi_row([(tr("Plombs"), str(D["n"]), "", tr("{k} carton(s) détaillé(s)", k=len(D["used"]))),
-                         (tr("Cercle de confiance"), "±" + num(cst["conf"], ".1f"), "mm", tr("≈ 2σ/√n autour du point moyen")),
-                         (tr("Complétude"), pct(D["completeness"]), "", tr("{n} impacts pour {e} attendus", n=D["n"], e=D["expected"])),
-                         (tr("Confiance moyenne"), pct(D["conf"]["mean"] if D["conf"] else None), "", tr("détection automatique"))], 18))
+                         (tr("Cercle indicatif"), "±" + num(cst["conf"], ".1f"), "mm", tr("≈ 2σ/√n, approximation sans test formel")),
+                         (tr("Inventaire"), f"{D['n']} / {D['expected']}", "", tr("relevés / attendus · écart {g} · {st}", g=f"{D['gap']:+d}" if D["gap"] else "0",
+                                                                                    st=tr("à réconcilier") if D["gap"] else tr("complet"))),
+                         (tr("Confiance algo."), pct(D["conf"]["mean"] if D["conf"] else None), "",
+                          tr("détection automatique seule ({k} impacts)", k=D["conf"]["n"] if D["conf"] else 0))], 18))
         plot = draw.plot(cst_points(D), cst, 760, "carton", False, s["calibre"], s["cote"], extent=True)
 
         def chart(p, x, y, w):
-            p.drawImage(QRectF(x, y, 450, 450), plot)
+            p.drawImage(QRectF(x, y, 430, 430), plot)
             cx = x + 540
             pages.text(p, cx, y, w - 540, 28, tr("Dérive du point moyen").upper(), 7.5, "medium", T.muted)
             pages.compass(p, QPointF(cx + 150, y + 170), 110, cst["mx"], cst["my"], cst["conf"])
             pages.text(p, cx, y + 320, w - 540, 40, f"{cst['derive']:.1f} mm · {cst['cadran']}", 11, "semibold", T.ink, Qt.AlignLeft, mono=True)
-            verdict = (tr("Décalage supérieur au cercle de confiance.") if cst["significative"]
-                       else tr("Décalage dans le cercle de confiance : non distinguable du bruit.")) if cst["conf"] is not None else ND
+            verdict = (tr("Décalage hors du cercle indicatif : à confirmer sur davantage de tirs.") if cst["significative"]
+                       else tr("Décalage dans le cercle indicatif : non distinguable du bruit d'échantillonnage.")) if cst["conf"] is not None else ND
             pages.text(p, cx, y + 362, w - 540, 90, verdict, 9, "regular", T.text, wrap=True, align=Qt.AlignLeft)
-        B(pages.Block(480, chart))
-        B(pages.caption(tr("Impacts, point moyen (croix), cercle de confiance (doré), R50 (bleu), cercle et ellipse englobants.")
+        B(pages.Block(460, chart))
+        B(pages.caption(tr("Impacts, point moyen (croix), cercle indicatif (pointillé doré), R50 (bleu), cercle et ellipse englobants.")
                         + (" " + tr("Calcul sur {k} carton(s) sélectionné(s) sur {n}.", k=len(D["chosen"]), n=len(series)) if sel else "")))
-        first, last = interval(D)
-        B(pages.kv_table([(tr("Date"), when(s["debut"], "%d/%m/%Y")), (tr("Lieu"), s["lieu"] or ND),
-                          (tr("Première photo"), first or ND), (tr("Dernière photo"), last or ND),
-                          (tr("Distance de tir"), f"{s['distance']:g} m"), (tr("Calibre"), f"{s['calibre']:g} mm")], 2))
-        B(pages.kv_table([(tr("Images importées / utilisées"), f"{D['imported']} / {len(D['used'])}"),
-                          (tr("Cartons validés à la main"), pct(D["validated"] / D["imported"] if D["imported"] else None)),
-                          (tr("Impacts saisis à la main"), f"{D['manual']} ({pct(D['manual'] / D['n'] if D['n'] else None)})"),
-                          (tr("Anomalies relevées"), str(len(D["anomalies"]))),
-                          (tr("Contrôles de cohérence"), f"{sum(ok for _, ok, _ in D['checks'])} / {len(D['checks'])}"),
-                          (tr("Doublons possibles"), str(len(D["pairs"])))], 2))
+        q = D["quality"]
+        B(pages.gauges_block(tr("Qualité des photographies"), [(tr("Netteté"), q["nettete"]), (tr("Éclairage"), q["eclairage"]), (tr("Cadrage"), q["cadrage"])],
+                             tr("Moyennes sur {k} image(s) ; indices relatifs sur 100, non métrologiques.", k=len(D["used"]))))
+
+
+    def done():
+        return pages.Doc(blocks, "Session Analysis Report", did, tr("Session {uid} · {date}", uid=s["uid"] or ND, date=when(s["debut"], "%d/%m/%Y")),
+                         f"Multipass Target Analyzer v{__version__}")
+
+    if mode == "short" and st:
+        B(pages.section("02", tr("Résultats enregistrés"), False))
+        rows = [(f"{card_id(c)} · {when(se['prise'], '%H:%M')}", se["carton"]["moy"], f"{se['derive']:.1f} mm")
+                for se in series for c in [store.card(se["carton_id"])]]
+        B(pages.bars_block(rows, 10.9, fmt="{:.2f}"))
+        B(pages.caption(tr("Moyenne par plomb sur l'échelle du carton (0 à 10,9) ; à droite, dérive du point moyen du carton.")))
+        B(pages.box(tr("Observation mesurée"), meas or [ND], T.ink))
+        B(pages.section("03", tr("Statut des données et notes"), False))
+        B(pages.kv_table(status_rows(D), 2))
+        B(pages.box(tr("Limite méthodologique"), limits, T.muted))
+        B(pages.subtitle(tr("Notes")))
+        B(pages.para(s["notes"] or tr("Aucune note saisie.")))
+        return done()
 
     # ---------- 02 analyse ----------
     if st:
@@ -229,8 +257,8 @@ def build(store, sid, only=None, theme="print"):
         el = g["ellipse"] if g else None
         B(pages.kv_table([(tr("Effectif"), str(cst["n"])), (tr("Point moyen X"), num(cst["mx"], "+.2f", " mm")),
                           (tr("Point moyen Y"), num(cst["my"], "+.2f", " mm")), (tr("Dérive"), num(cst["derive"], ".2f", " mm")),
-                          (tr("Direction"), cst["cadran"]), (tr("Cercle de confiance"), "±" + num(cst["conf"], ".2f", " mm")),
-                          (tr("Dérive significative"), _sig(cst)), (tr("σ X"), num(cst["sx"], ".2f", " mm")), (tr("σ Y"), num(cst["sy"], ".2f", " mm")),
+                          (tr("Direction"), cst["cadran"]), (tr("Cercle indicatif"), "±" + num(cst["conf"], ".2f", " mm")),
+                          (tr("Dérive par rapport au cercle"), _sig(cst)), (tr("σ X"), num(cst["sx"], ".2f", " mm")), (tr("σ Y"), num(cst["sy"], ".2f", " mm")),
                           ("R50", num(cst["r50"], ".2f", " mm")), (tr("Rayon moyen"), num(cst["mrad"], ".2f", " mm")),
                           (tr("Écart extrême"), num(cst["extreme"], ".2f", " mm")),
                           (tr("Cercle englobant Ø"), num(g["cercle"]["d"], ".1f", " mm") if g else ND),
@@ -246,9 +274,9 @@ def build(store, sid, only=None, theme="print"):
         B(pages.caption(tr("Moyenne par plomb sur l'échelle du carton (0 à 10,9) ; à droite, dérive du point moyen du carton.")))
         B(pages.column_chart(st["carton"]["histo"], [str(v) for v in range(11)], tr("Répartition des valeurs (carton)"), 260))
         B(pages.subtitle(tr("Observations")))
-        B(pages.box(tr("Observation mesurée"), meas or [ND], T.ok))
-        B(pages.box(tr("Limite méthodologique"), limits, T.accent))
-        B(pages.box(tr("Observation utilisateur"), user, T.muted))
+        B(pages.box(tr("Observation mesurée"), meas or [ND], T.ink))
+        B(pages.box(tr("Limite méthodologique"), limits, T.muted))
+        B(pages.box(tr("Observation utilisateur"), user, T.text))
 
         # ---------- 03 détail ----------
         B(pages.section("03", tr("Détail des cartons"), False))
@@ -258,16 +286,17 @@ def build(store, sid, only=None, theme="print"):
         if D["excluded"] or hidden:
             rows = [(card_id(x["card"]), str(x["n"]), when(x["card"]["prise"], "%H:%M"),
                      tr("carton d'essai") if x["reason"] == "essai" else tr("aucun impact")) for x in D["excluded"]]
-            rows += [(card_id(x["card"]), str(x["n"]), when(x["card"]["prise"], "%H:%M"), tr("exclu du groupement par l'utilisateur"))
+            heads_ = [tr("Identifiant"), "N°", tr("Heure"), tr("Statut"), tr("Motif d'exclusion")]
+            rows = [r[:3] + (tr("exclu"),) + r[3:] for r in rows]
+            rows += [(card_id(x["card"]), str(x["n"]), when(x["card"]["prise"], "%H:%M"), tr("exclu"), tr("exclu du groupement par l'utilisateur"))
                      for x in hidden]
-            blocks += pages.table([tr("Identifiant"), "N°", tr("Heure"), tr("Motif d'exclusion")], rows, [1.2, .6, .8, 3.4], mono_cols=(0, 1, 2))
+            blocks += pages.table(heads_, rows, [1.2, .6, .8, .9, 3.0], mono_cols=(0, 1, 2))
         for x in D["items"]:
             if x["se"]:
                 B(_card_block(D, x, x["se"], store))
     # ---------- 04 journal ----------
     B(pages.section("04", tr("Journal de session"), False))
     B(pages.subtitle(tr("Métadonnées")))
-    mods = [x["card"]["prise"] for x in D["items"]]
     nval = D["validated"]
     B(pages.kv_table([(tr("Identifiant de session"), s["uid"] or ND), (tr("Identifiant du document"), did),
                       (tr("Création"), when(s["cree"]) if s["cree"] else ND), (tr("Dernière modification"), when(s["modifie"]) if s["modifie"] else ND),
@@ -276,45 +305,63 @@ def build(store, sid, only=None, theme="print"):
                       (tr("Lieu"), s["lieu"] or ND),
                       (tr("Statut de validation"), tr("validée") if D["imported"] and nval == D["imported"] else tr("{a} / {b} cartons validés", a=nval, b=D["imported"]))], 1))
     B(pages.caption(tr("L'intervalle entre les photos n'est pas la durée de l'activité de tir.")))
-    B(pages.subtitle(tr("Complétude")))
+    B(pages.subtitle(tr("Inventaire des impacts")))
+    B(pages.kpi_row([(tr("Éléments attendus"), str(D["expected"]), "", ""), (tr("Éléments relevés"), str(D["n"]), "", ""),
+                     (tr("Écart d'inventaire"), f"{D['gap']:+d}" if D["gap"] else "0", "", ""),
+                     (tr("Statut"), tr("À réconcilier") if D["gap"] else tr("Complet"), "", "")], 18))
     B(pages.kv_table([(tr("Images importées"), str(D["imported"])), (tr("Images utilisées"), str(len(D["used"]))),
-                      (tr("Images exclues"), str(len(D["excluded"]))), (tr("Impacts relevés"), str(D["n"])),
-                      (tr("Impacts attendus"), str(D["expected"])), (tr("Taux de complétude"), pct(D["completeness"])),
-                      (tr("Cartons validés"), f"{nval} / {D['imported']}"), (tr("Impacts saisis à la main"), str(D["manual"])),
-                      (tr("Impacts automatiques sous le seuil"), str(D["low"])), (tr("Doublons possibles"), str(len(D["pairs"]))),
-                      (tr("Anomalies"), str(len(D["anomalies"])))], 2))
+                      (tr("Images exclues"), str(len(D["excluded"]))), (tr("Taux de complétude"), pct(D["completeness"]) if D["completeness"] is not None and D["completeness"] <= 1 else NA),
+                      (tr("Cartons validés"), f"{nval} / {D['imported']}"), (tr("Doublons possibles"), str(len(D["pairs"])))], 2))
+    B(pages.subtitle(tr("Origine des données")))
+    B(pages.kv_table([(tr("Impacts détectés automatiquement"), str(D["n"] - D["manual"])), (tr("Impacts saisis ou corrigés à la main"), str(D["manual"])),
+                      (tr("Part saisie ou corrigée à la main"), pct(D["manual"] / D["n"] if D["n"] else None)),
+                      (tr("Impacts automatiques sous le seuil"), str(D["low"]))], 2))
+    B(pages.caption(tr("La confiance algorithmique mesure l'accord entre les passes de détection ; la validation humaine est une information distincte. "
+                       "Une saisie manuelle n'entre pas dans la confiance moyenne du moteur.")))
     B(pages.subtitle(tr("Qualité de la reconnaissance")))
     cf = D["conf"]
-    B(pages.kv_table([(tr("Confiance médiane"), pct(cf["median"]) if cf else ND), (tr("Confiance minimale"), pct(cf["min"]) if cf else ND),
-                      (tr("Confiance moyenne"), pct(cf["mean"]) if cf else ND), (tr("Écart-type de la confiance"), num(cf["std"] * 100, ".1f", " pts") if cf else ND)], 2))
+    B(pages.kv_table([(tr("Confiance algorithmique médiane"), pct(cf["median"]) if cf else ND), (tr("Confiance algorithmique minimale"), pct(cf["min"]) if cf else ND),
+                      (tr("Confiance algorithmique moyenne"), pct(cf["mean"]) if cf else ND), (tr("Écart-type de la confiance"), num(cf["std"] * 100, ".1f", " pts") if cf else ND)], 2))
     rows = [(card_id(x["card"]), num(x["quality"]["nettete"], ".0f"), num(x["quality"]["eclairage"], ".0f"), num(x["quality"]["cadrage"], ".0f"),
-             num(x["rms"], ".2f", " mm"), tr("oui") if x["card"]["valide"] else tr("non")) for x in D["items"]]
-    blocks += pages.table([tr("Carton"), tr("Netteté"), tr("Éclairage"), tr("Cadrage"), tr("Calibrage"), tr("Validé")], rows,
-                          [1, 1, 1, 1, 1.2, 1], [Qt.AlignLeft] + [Qt.AlignRight] * 5, mono_cols=(0, 1, 2, 3, 4))
+             num(x["rms"], ".2f", " mm"), tr("Validé") if x["card"]["valide"] else tr("À vérifier")) for x in D["items"]]
+    blocks += pages.table([tr("Carton"), tr("Netteté"), tr("Éclairage"), tr("Cadrage"), tr("Calibrage"), tr("Statut")], rows,
+                          [1, 1, 1, 1, 1.2, 1.2], [Qt.AlignLeft] + [Qt.AlignRight] * 4 + [Qt.AlignLeft], mono_cols=(0, 1, 2, 3, 4))
     B(pages.caption(tr("Netteté, éclairage et cadrage : indices relatifs de 0 à 100 calculés sur l'image redressée, non métrologiques.")))
-    B(pages.subtitle(tr("Contrôles de cohérence")))
+    B(pages.subtitle(tr("Cohérence interne des calculs")))
     if D["checks"]:
         blocks += pages.table([tr("Contrôle"), tr("Valeurs"), ""], [(a, d, "✓" if ok else "✗") for a, ok, d in D["checks"]], [4.2, 1.2, .3],
                               [Qt.AlignLeft, Qt.AlignRight, Qt.AlignCenter], mono_cols=(1,))
-    B(pages.caption(tr("Convention : « n.d. » = donnée absente ; « — » = sans objet ; « 0 » = zéro mesuré. Aucun arrondi ne masque un écart.")))
-    B(pages.subtitle(tr("Anomalies")))
+    B(pages.caption(tr("Ces contrôles vérifient que les totaux sont cohérents entre eux ; ils ne garantissent pas la conformité des données sources. "
+                       "Convention : « n.d. » = donnée absente ; « — » = sans objet ; « 0 » = zéro mesuré. Aucun arrondi ne masque un écart.")))
+    B(pages.subtitle(tr("Conformité des données sources")))
     if D["anomalies"]:
         blocks += pages.table([tr("Carton"), tr("Constat")], [(str(n), t) for n, t in D["anomalies"]], [.6, 5], mono_cols=(0,))
     else:
         B(pages.para(tr("Aucune anomalie relevée.")))
+    B(pages.subtitle(tr("Journal des modifications")))
+    if D["journal"]:
+        rows = [(when(j["cree"]), f"C{j['carton_id']}", safe(j["nature"]), safe(j["avant"]) or NA, safe(j["apres"]) or NA, j["motif"] or NA, f"v{j['moteur']}")
+                for j in D["journal"][-40:]]
+        blocks += pages.table([tr("Date"), tr("Carton"), tr("Nature"), tr("Valeur originale"), tr("Valeur modifiée"), tr("Motif"), tr("Moteur")], rows,
+                              [1.5, .7, 1.2, 1.5, 1.6, .7, .7], mono_cols=(0, 1, 3, 4, 6))
+        if len(D["journal"]) > 40:
+            B(pages.caption(tr("{n} modifications au total ; les 40 plus récentes sont listées (journal complet dans l'export JSON).", n=len(D["journal"]))))
+    else:
+        B(pages.para(tr("Aucune modification manuelle enregistrée.")))
+    B(pages.caption(tr("Le journal commence à la version 1.2.0 : les modifications antérieures ne sont pas tracées.")))
     B(pages.subtitle(tr("Historique")))
-    months = OrderedDict()
-    recent = []
-    for ss in reversed(store.sessions()):
-        stt = store.analyse(ss["id"])[0]
-        if stt:
-            key = ss["debut"][:7]
-            months[key] = months.get(key, 0) + stt["n"]
-            recent.append((ss, stt))
-    keys = list(months)[-12:]
-    B(pages.column_chart([months[k] for k in keys], [f"{k[5:]}/{k[2:4]}" for k in keys], tr("Plombs par mois"), 240))
+    cal = D["calendar"]
+    y, m = int(cal["month"][:4]), int(cal["month"][5:])
+    from PySide6.QtCore import QLocale
+    from . import i18n
+    loc = QLocale(i18n.current)
+    month_name = loc.monthName(m, QLocale.LongFormat).capitalize() + f" {y}"
+    names = [loc.dayName(d, QLocale.NarrowFormat).upper() for d in range(1, 8)]
+    B(pages.calendar_block(y, m, cal["days"], [(tr("Séances"), str(cal["sessions"])), (tr("Jours actifs"), str(cal["active"])),
+                                                (tr("Données archivées"), str(cal["shots"]))], month_name, names))
+    recent = [(ss, stt) for ss in store.sessions() for stt in [store.analyse(ss["id"])[0]] if stt]
     rows = [(when(ss["debut"], "%d/%m/%Y"), str(stt["n"]), str(stt["carton"]["total"]), f"{stt['carton']['moy']:.2f}", f"{stt['derive']:.1f}")
-            for ss, stt in recent[-8:][::-1]]
+            for ss, stt in recent[:8]]
     blocks += pages.table([tr("Séance"), tr("Plombs"), tr("Total"), tr("Moyenne"), tr("Dérive (mm)")], rows, [1.4, 1, 1, 1, 1],
                           [Qt.AlignLeft] + [Qt.AlignRight] * 4, mono_cols=(0, 1, 2, 3, 4))
     old = [(f"v{r['version']}", when(r["cree"]), r["format"], r["moteur"], r["empreinte"])
@@ -325,13 +372,30 @@ def build(store, sid, only=None, theme="print"):
     B(pages.subtitle(tr("Notes")))
     B(pages.para(s["notes"] or tr("Aucune note saisie.")))
 
-    # ---------- annexe ----------
-    B(pages.section("A", tr("Annexe méthodologique"), False))
-    for head, body in methods():
-        B(pages.subtitle(head))
-        B(pages.para(body))
-    return pages.Doc(blocks, "Session Analysis Report", did, tr("Session {uid} · {date}", uid=s["uid"] or ND, date=when(s["debut"], "%d/%m/%Y")),
-                     f"Multipass Target Analyzer v{__version__}")
+    # ---------- annexe (facultative : elle ne change pas d'une séance à l'autre) ----------
+    if annex:
+        B(pages.section("A", tr("Annexe méthodologique"), False))
+        for head, body in methods():
+            B(pages.subtitle(head))
+            B(pages.para(body))
+    return done()
+
+
+def safe(text):
+    """Traduit une valeur du journal si elle a une traduction, sinon la laisse telle quelle."""
+    try:
+        return tr(text)
+    except KeyError:
+        return text
+
+
+def status_rows(D):
+    return [(tr("Images importées / utilisées"), f"{D['imported']} / {len(D['used'])}"),
+            (tr("Validation humaine"), pct(D["validated"] / D["imported"] if D["imported"] else None)),
+            (tr("Impacts saisis ou corrigés à la main"), f"{D['manual']} ({pct(D['manual'] / D['n'] if D['n'] else None)})"),
+            (tr("Inventaire relevés / attendus"), f"{D['n']} / {D['expected']} ({D['gap']:+d})" if D["gap"] else f"{D['n']} / {D['expected']}"),
+            (tr("Anomalies relevées"), str(len(D["anomalies"]))),
+            (tr("Cohérence interne des calculs"), f"{sum(ok for _, ok, _ in D['checks'])} / {len(D['checks'])}")]
 
 
 def cst_points(D):
@@ -353,16 +417,19 @@ def interval_text(D):
 
 def methods():
     return [
-        (tr("Détection et confiance"), tr("Les impacts sont détectés par plusieurs passes d'analyse d'image indépendantes ; la confiance de 0 à 100 % "
-                                          "mesure leur accord. Un impact déplacé ou ajouté à la main est compté à 100 %.")),
+        (tr("Détection et confiance"), tr("Les impacts sont détectés par plusieurs passes d'analyse d'image indépendantes ; la confiance algorithmique "
+                                          "de 0 à 100 % mesure leur accord. Elle est distincte de la validation humaine : un impact déplacé ou ajouté à la main est "
+                                          "marqué comme tel (origine « Corrigé » ou « Manuel »), n'entre pas dans la confiance moyenne du moteur, et sa confiance "
+                                          "algorithmique d'origine est conservée lorsqu'elle existe.")),
         (tr("Calibrage"), tr("Chaque photo est redressée à partir des coins du carton, puis corrigée par un polynôme de degré 2 ; l'erreur résiduelle "
                              "du calibrage est indiquée par carton.")),
         (tr("Notation"), tr("Le plomb qui touche une ligne compte la zone supérieure. Les décimales se calculent entre les anneaux. "
                             "L'équivalent ISSF reporte les écarts mesurés à 10 m sur la cible ISSF ; c'est une estimation, non homologuée.")),
         (tr("Point moyen, dérive, R50"), tr("Le point moyen est la moyenne des positions ; la dérive est sa distance au centre. Le R50 est la médiane "
                                            "des distances au point moyen.")),
-        (tr("Cercle de confiance"), tr("Rayon ≈ 2σ/√n, σ étant l'écart-type par axe. Une dérive plus petite que ce rayon ne se distingue pas du bruit "
-                                       "d'échantillonnage. L'hypothèse est celle de tirs indépendants.")),
+        (tr("Cercle indicatif"), tr("Rayon ≈ 2σ/√n, σ étant l'écart-type par axe : une approximation, pas un test statistique validé. Elle suppose des tirs "
+                                    "indépendants et une dispersion proche d'une loi normale. Une dérive dans le cercle ne se distingue pas du bruit "
+                                    "d'échantillonnage ; une dérive hors du cercle est un signal à confirmer, non une preuve.")),
         (tr("Groupement"), tr("Cercle englobant minimal (diamètre incluant le calibre) et ellipse d'aire minimale de Khachiyan, avec ses axes D1 et D2 "
                               "et son angle depuis l'horizontale.")),
         (tr("Indices d'image"), tr("Netteté (variance du laplacien), homogénéité d'éclairage (écart des médianes de 9 zones du papier) et cadrage "
@@ -371,10 +438,10 @@ def methods():
     ]
 
 
-def export_pdf(store, sid, path, only=None):
+def export_pdf(store, sid, path, only=None, mode="full", annex=True):
     """PDF vectoriel en thème impression ; enregistre une version du rapport dans la base."""
-    doc = build(store, sid, only=only, theme="print")
+    doc = build(store, sid, only=only, theme="print", mode=mode, annex=annex)
     s = store.session(sid)
     doc.pdf(path, title=f"Session Analysis Report {doc_id(s)}")
-    store.log_report(sid, "pdf", path)
+    store.log_report(sid, "pdf " + ("synthétique" if mode == "short" else "complet"), path)
     return len(doc)

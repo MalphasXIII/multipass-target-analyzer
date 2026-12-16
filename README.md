@@ -35,7 +35,7 @@ Le carton est redressé, les trous repérés, chacun avec sa valeur carton, son 
 
 ## Le compte rendu façon stand de tir
 
-Rapport A4 sobre, en quatre parties (synthèse lisible seule, analyse statistique, détail des cartons, journal de session) plus une annexe méthodologique. Cercle de confiance ≈ 2σ/√n, complétude, qualité d'image, contrôles de cohérence avant génération, versions du rapport. Export PDF vectoriel, thème impression ou écran.
+Rapport A4 sobre, en quatre parties (synthèse lisible seule, analyse statistique, détail des cartons, journal de session) plus une annexe méthodologique. Cercle indicatif ≈ 2σ/√n, confiance algorithmique séparée de la validation humaine, inventaire à réconcilier, qualité d'image, journal des modifications, calendrier d'activité, versions du rapport. Format complet ou synthétique, export PDF vectoriel, thème impression ou écran.
 
 <img src="docs/compte-rendu.jpg" alt="Compte rendu de séance : synthèse et détail des cartons" width="100%">
 

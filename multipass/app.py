@@ -419,6 +419,16 @@ class Window(QMainWindow):
         self.theme.currentIndexChanged.connect(lambda _: (i18n.save_setting(self.store.root / "reglages.json", "theme", self.theme.currentData()),
                                                           self.show_report()))
         pick.addWidget(self.theme)
+        pick.addWidget(QLabel(tr("Format")))
+        self.format = QComboBox()
+        self.format.addItem(tr("Complet"), "full")
+        self.format.addItem(tr("Synthétique"), "short")
+        self.format.currentIndexChanged.connect(lambda _: self.show_report())
+        pick.addWidget(self.format)
+        self.annex = QCheckBox(tr("Annexe méthodologique"))
+        self.annex.setChecked(True)
+        self.annex.toggled.connect(lambda _: self.show_report())
+        pick.addWidget(self.annex)
         box = QWidget()
         box.setLayout(pick)
         box.setFixedWidth(190)
@@ -803,7 +813,7 @@ class Window(QMainWindow):
         bar = self.report.verticalScrollBar()
         keep = bar.value()
         theme = self.theme.currentData()
-        self.report_doc = report.build(self.store, self.sid, only=self.report_only(), theme=theme)
+        self.report_doc = report.build(self.store, self.sid, only=self.report_only(), theme=theme, mode=self.format.currentData(), annex=self.annex.isChecked())
         self.report_images = self.report_doc.images()
         self.report_box.setStyleSheet("background: %s;" % ("#2A2F36" if theme == "print" else "#0A121F"))
         for _ in self.report_images:
@@ -856,7 +866,7 @@ class Window(QMainWindow):
         name = tr("Compte rendu {date}.pdf", date=report.when(self.store.session(self.sid)["debut"], "%Y-%m-%d"))
         path, _ = QFileDialog.getSaveFileName(self, tr("Exporter"), name, "PDF (*.pdf)")
         if path:
-            report.export_pdf(self.store, self.sid, path, self.report_only())
+            report.export_pdf(self.store, self.sid, path, self.report_only(), self.format.currentData(), self.annex.isChecked())
             self.show_report()
 
     def export_csv(self):

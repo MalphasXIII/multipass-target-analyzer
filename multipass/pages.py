@@ -51,8 +51,11 @@ def font(pt, weight="regular", mono=False):
     return f
 
 
-def text(p, x, y, w, h, s, pt=10, weight="regular", color=None, align=Qt.AlignLeft, mono=False, wrap=False):
-    p.setFont(font(pt, weight, mono))
+def text(p, x, y, w, h, s, pt=10, weight="regular", color=None, align=Qt.AlignLeft, mono=False, wrap=False, spacing=0):
+    f = font(pt, weight, mono)
+    if spacing:
+        f.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
+    p.setFont(f)
     p.setPen(color or T.text)
     flags = align | Qt.AlignVCenter | (Qt.TextWordWrap if wrap else 0)
     p.drawText(QRectF(x, y, w, h), int(flags), str(s))
@@ -80,21 +83,28 @@ def space(h):
     return Block(h, lambda p, x, y, w: None)
 
 
-def title_block(kicker, title, sub, doc_id):
+def title_block(brand, version, title, sub, doc_id, date_long):
+    """Première page : identité du produit, titre du rapport, identifiants."""
     def draw(p, x, y, w):
-        text(p, x, y, w * .6, 30, kicker, 8, "semibold", T.accent)
-        text(p, x, y + 30, w, 56, title, 24, "bold", T.ink)
-        text(p, x, y + 88, w, 34, sub, 10, "regular", T.text)
-        text(p, x + w * .55, y, w * .45, 30, doc_id, 8, "regular", T.muted, Qt.AlignRight, mono=True)
-        hline(p, x, y + 132, w, T.ink, 2)
-    return Block(150, draw, keep=True)
+        text(p, x, y, w * .6, 56, brand.split()[0], 26, "bold", T.ink, spacing=7)
+        text(p, x, y + 58, w * .6, 28, " ".join(brand.split()[1:]), 8, "semibold", T.text, spacing=4)
+        text(p, x + w * .45, y + 4, w * .55, 30, doc_id, 9, "regular", T.text, Qt.AlignRight, mono=True)
+        text(p, x + w * .45, y + 36, w * .55, 30, date_long, 9, "regular", T.muted, Qt.AlignRight)
+        text(p, x + w * .45, y + 66, w * .55, 30, version, 8, "regular", T.muted, Qt.AlignRight, mono=True)
+        p.setPen(Qt.NoPen)
+        p.setBrush(T.accent)
+        p.drawRect(QRectF(x, y + 100, 64, 4))
+        text(p, x, y + 122, w, 56, title, 24, "bold", T.ink)
+        text(p, x, y + 180, w, 34, sub, 10, "regular", T.text)
+        hline(p, x, y + 226, w, T.ink, 2)
+    return Block(244, draw, keep=True)
 
 
 def section(num, title, new_page=True):
     def draw(p, x, y, w):
         text(p, x, y, 70, 44, num, 16, "semibold", T.accent, mono=True)
         text(p, x + 70, y, w - 70, 44, title, 16, "semibold", T.ink)
-        hline(p, x, y + 48, w, T.line)
+        hline(p, x, y + 48, w, T.accent, 1.8)
     return Block(72, draw, keep=True, new_page=new_page)
 
 
@@ -256,7 +266,7 @@ def compass(p, c, R, x, y, conf=None, scale=None, small=False):
         p.setBrush(T.ink)
         p.drawPolygon(QPolygonF([tip, base + side, base - side]))
     p.setPen(Qt.NoPen)
-    p.setBrush(T.accent)
+    p.setBrush(T.ink)
     p.drawEllipse(c, 4.5, 4.5)
 
 
@@ -267,7 +277,7 @@ def ellipse_diagram(p, c, size, g):
     p.setBrush(Qt.NoBrush)
     p.setPen(QPen(T.line, 1.2, Qt.DashLine))
     p.drawLine(c - QPointF(size / 2, 0), c + QPointF(size / 2, 0))
-    p.setPen(QPen(T.accent, 2.4))
+    p.setPen(QPen(T.muted, 2.4))
     p.drawEllipse(c, cer["d"] / 2 * k, cer["d"] / 2 * k)
     if not el:
         return
@@ -329,6 +339,50 @@ def column_chart(values, labels, title, height=300, fmt="{:g}", color=None):
     return Block(h + GAP, draw)
 
 
+def gauges_block(title, items, note):
+    """Indices de 0 à 100 : libellé, valeur en police à chasse fixe, jauge fine."""
+    def draw(p, x, y, w):
+        text(p, x, y, w, 34, title, 9, "semibold", T.ink)
+        cw = w / len(items)
+        for i, (label, v) in enumerate(items):
+            cx = x + i * cw + (0 if i == 0 else 22)
+            ww = cw - (22 if i else 0) - 22
+            text(p, cx, y + 40, ww, 26, label.upper(), 7.5, "medium", T.muted)
+            text(p, cx, y + 64, ww, 44, "n.d." if v is None else f"{v:.0f}", 18, "bold", T.ink, mono=True)
+            hbar(p, cx, y + 114, ww, (v or 0) / 100, T.ink, 8)
+        text(p, x, y + 132, w, 28, note, 8, "regular", T.muted)
+    return Block(176, draw)
+
+
+def calendar_block(year, month, days, kpis, month_name, day_names):
+    """Calendrier d'activité du mois : jours de séance en bleu nuit, chiffres clés à droite."""
+    import calendar as cal
+    weeks = cal.Calendar(0).monthdayscalendar(year, month)
+    h = 70 + len(weeks) * 50 + 20
+
+    def draw(p, x, y, w):
+        text(p, x, y, w, 34, month_name, 11, "semibold", T.ink)
+        cw = 62
+        for i, d in enumerate(day_names):
+            text(p, x + i * cw, y + 42, cw, 24, d, 7.5, "medium", T.muted, Qt.AlignCenter)
+        for r, week in enumerate(weeks):
+            for c, d in enumerate(week):
+                if not d:
+                    continue
+                cx, cy = x + c * cw + cw / 2, y + 96 + r * 50
+                if d in days:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(T.ink)
+                    p.drawEllipse(QPointF(cx, cy), 19, 19)
+                text(p, cx - 24, cy - 17, 48, 34, d, 9, "medium" if d in days else "regular", T.bg if d in days else T.muted,
+                     Qt.AlignCenter, mono=True)
+        kx = x + 7 * cw + 60
+        for i, (label, value) in enumerate(kpis):
+            text(p, kx + i * 170, y + 40, 160, 24, label.upper(), 7.5, "medium", T.muted)
+            text(p, kx + i * 170, y + 66, 160, 60, value, 24, "bold", T.ink, mono=True)
+    return Block(h, draw)
+
+
 def image_block(img, w, h, caption_text=None):
     def draw(p, x, y, ww):
         p.drawImage(QRectF(x, y, w, h), img)
@@ -357,8 +411,10 @@ class Doc:
         self.pages = [[]]
         y = TOP
         for i, b in enumerate(blocks):
-            nxt = blocks[i + 1] if i + 1 < len(blocks) else None
-            need = b.h + (nxt.h if b.keep and nxt and not nxt.new_page else 0)
+            need, j = b.h, i
+            while blocks[j].keep and j + 1 < len(blocks) and not blocks[j + 1].new_page:    # une chaîne de blocs liés tient ensemble
+                j += 1
+                need += blocks[j].h
             if self.pages[-1] and (b.new_page or y + need > BOTTOM or (y + b.h > BOTTOM)):
                 self.pages.append([])
                 y = TOP

@@ -78,8 +78,16 @@ limite méthodologique, utilisateur), **03 Détail des cartons** (identifiant st
 rose de dérive, cercle/ellipse, une ligne par plomb avec direction, distance et confiance ; les cartons exclus sont
 listés avec leur motif), **04 Journal de session** (métadonnées, complétude, qualité de reconnaissance, contrôles de
 cohérence, anomalies, historique mensuel, versions du rapport, notes) et une annexe méthodologique.
-Le **cercle de confiance** (≈ 2σ/√n, pointillé doré) entoure le point moyen : une dérive plus petite ne se distingue
-pas du bruit. Un impact déplacé ou ajouté à la main est compté à 100 % (marqué « M », bleu sur la photo).
+Le **cercle indicatif** (≈ 2σ/√n, pointillé doré) entoure le point moyen. C'est une approximation sans test statistique
+formel (tirs indépendants, dispersion proche d'une loi normale) : une dérive dans le cercle ne se distingue pas du bruit,
+une dérive hors du cercle est un signal à confirmer, pas une preuve.
+**Confiance algorithmique et validation humaine sont deux informations distinctes** : un impact déplacé ou ajouté à la main
+est marqué « Corrigé » ou « Manuel » (compté à 100 % de validation), n'entre pas dans la confiance moyenne du moteur, et la confiance
+d'origine du moteur est conservée. L'inventaire affiche relevés / attendus et l'écart (« à réconcilier » s'il n'est pas nul),
+jamais un taux supérieur à 100 %. Chaque modification manuelle est inscrite au **journal des modifications**
+(date, carton, nature, valeur originale et modifiée, version du moteur). Les cartons non validés sont « À vérifier ».
+Deux formats : **Complet** (4 parties, journal, calendrier d'activité) et **Synthétique** (1 à 2 pages : synthèse, résultats,
+statut des données, notes) ; l'annexe méthodologique est facultative.
 Le thème Impression (fond blanc) ou Écran se choisit sous la liste des cartons ; le PDF est toujours en impression.
 Chaque export PDF enregistre une version du rapport dans la base ; « Exporter tout en JSON… » sort toutes les séances.
 Le rapport ne donne aucun conseil de réglage ni cause : il décrit des mesures. « Groupement et dérive » cumule les cartons cochés

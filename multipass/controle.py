@@ -41,6 +41,11 @@ def image_quality(store, card):
     return {"nettete": sharp, "eclairage": light, "cadrage": frame}
 
 
+def algo_conf(r):
+    """Confiance de la détection automatique ; None si l'impact a été saisi à la main sans trace du moteur."""
+    return r["conf_algo"] if r["manuel"] else r["confiance"]
+
+
 def collect(store, sid, only=None):
     """Tout ce que le rapport affiche, calculé une seule fois."""
     s = store.session(sid)
@@ -74,9 +79,31 @@ def collect(store, sid, only=None):
          "completeness": (len(shots) / expected) if expected else None,
          "conf": ({"mean": mean(auto), "median": median(auto), "min": min(auto), "std": pstdev(auto), "n": len(auto)}
                   if auto else None)}
+    D["gap"] = len(shots) - expected
+    D["journal"] = store.q("SELECT * FROM journal WHERE session_id=? ORDER BY id", sid)
+    D["quality"] = {k: (mean(v) if v else None) for k in ("nettete", "eclairage", "cadrage")
+                    for v in [[x["quality"][k] for x in used if x["quality"][k] is not None]]}
+    D["calendar"] = calendar_data(store, s)
     D["anomalies"] = anomalies(D)
     D["checks"] = checks(D)
     return D
+
+
+def calendar_data(store, s):
+    """Séances du mois de la séance courante : jours actifs, nombre de séances, plombs archivés."""
+    month = s["debut"][:7]
+    days, sessions, shots = {}, 0, 0
+    for ss in store.sessions():
+        if ss["debut"][:7] != month:
+            continue
+        st = store.analyse(ss["id"])[0]
+        if not st:
+            continue
+        sessions += 1
+        shots += st["n"]
+        d = int(ss["debut"][8:10])
+        days[d] = days.get(d, 0) + st["n"]
+    return {"month": month, "days": days, "sessions": sessions, "active": len(days), "shots": shots}
 
 
 def anomalies(D):
@@ -86,7 +113,7 @@ def anomalies(D):
         if x["se"] and len(x["rows"]) != c["attendus"]:
             out.append((n, tr("{k} impacts relevés pour {e} plombs tirés.", k=len(x["rows"]), e=c["attendus"])))
         if not c["valide"]:
-            out.append((n, tr("Carton non validé.")))
+            out.append((n, tr("Carton à vérifier : non validé à la main.")))
         if x["rms"] > .35:
             out.append((n, tr("Calibrage à {rms:.2f} mm d'erreur (seuil de confort 0,35 mm).", rms=x["rms"])))
         if c["source_date"] != "photo":
@@ -135,8 +162,8 @@ def observations(D):
         g = cst["groupe"]
         line = tr("Point moyen décalé de {drift:.1f} mm à {clock} du centre (n = {n}).", drift=cst["derive"], clock=cst["cadran"], n=cst["n"])
         if cst["conf"] is not None:
-            line += " " + tr("Cercle de confiance ±{c:.1f} mm : le décalage est {cmp}.", c=cst["conf"],
-                             cmp=tr("supérieur au cercle") if cst["significative"] else tr("inférieur ou égal au cercle"))
+            line += " " + tr("Cercle indicatif ±{c:.1f} mm : le décalage est {cmp}.", c=cst["conf"],
+                             cmp=tr("hors du cercle") if cst["significative"] else tr("dans le cercle"))
         measured.append(line)
         if g:
             measured.append(tr("Groupement : R50 {r50:.1f} mm ; cercle englobant Ø {d:.1f} mm ({a:.0f} mm²).", r50=cst["r50"],
@@ -149,11 +176,17 @@ def observations(D):
                            a=series[0]["carton"]["moy"], b=series[-1]["carton"]["moy"]))
     st = D["st"]
     if cst:
-        limits.append(tr("Le cercle de confiance (≈ 2σ/√n) suppose des tirs indépendants ; il est d'autant plus large que n est petit."))
+        limits.append(tr("Le cercle (≈ 2σ/√n) est une approximation indicative, sans test statistique formel : elle suppose des tirs indépendants "
+                         "et une dispersion proche d'une loi normale ; il est d'autant plus large que n est petit."))
         if cst["n"] < 30:
             limits.append(tr("Moins de 30 plombs : les écarts observés restent indicatifs."))
     limits.append(tr("L'équivalent ISSF est une estimation par report des écarts à 10 m, non homologuée."))
     limits.append(tr("Une photographie ne permet pas d'établir la cause d'un écart (visée, geste, conditions)."))
+    if D["n"] and D["manual"] / D["n"] > .25:
+        limits.append(tr("{p:.0%} des impacts ont été saisis ou corrigés à la main : la part de détection automatique est réduite.",
+                         p=D["manual"] / D["n"]))
+    if D["gap"]:
+        limits.append(tr("Écart d'inventaire de {g:+d} impact(s) à réconcilier avec les plombs tirés déclarés.", g=D["gap"]))
     pending = D["imported"] - D["validated"]
     if pending:
         limits.append(tr("{n} carton(s) non validé(s) à la main : les mesures peuvent encore changer.", n=pending))

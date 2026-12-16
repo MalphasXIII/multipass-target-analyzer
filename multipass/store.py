@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS carton(
 CREATE TABLE IF NOT EXISTS impact(
   id INTEGER PRIMARY KEY, carton_id INTEGER NOT NULL REFERENCES carton(id) ON DELETE CASCADE,
   x REAL, y REAL, douteux INTEGER DEFAULT 0, confiance REAL);
+CREATE TABLE IF NOT EXISTS journal(
+  id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE, carton_id INTEGER,
+  cree TEXT NOT NULL, nature TEXT NOT NULL, avant TEXT, apres TEXT, motif TEXT DEFAULT '', moteur TEXT);
 CREATE TABLE IF NOT EXISTS rapport(
   id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE,
   version INTEGER NOT NULL, cree TEXT NOT NULL, moteur TEXT, format TEXT, empreinte TEXT);
@@ -124,6 +127,8 @@ class Store:
         self.db.executescript(SCHEMA)
         if "confiance" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
             self.run("ALTER TABLE impact ADD COLUMN confiance REAL")      # bases antérieures
+        if "conf_algo" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
+            self.run("ALTER TABLE impact ADD COLUMN conf_algo REAL")      # confiance de la détection, conservée si l'impact est corrigé
         if "manuel" not in [r["name"] for r in self.q("PRAGMA table_info(impact)")]:
             self.run("ALTER TABLE impact ADD COLUMN manuel INTEGER DEFAULT 0")
             # avant : un impact sans note était un impact déplacé ou ajouté à la main
@@ -251,31 +256,53 @@ class Store:
     def shots(self, cid):
         k = self.scale(cid)
         return [{"id": r["id"], "x": r["x"] * k, "y": r["y"] * k, "douteux": r["douteux"],
-                 "confiance": r["confiance"], "manuel": bool(r["manuel"])}
+                 "confiance": r["confiance"], "manuel": bool(r["manuel"]), "conf_algo": r["conf_algo"]}
                 for r in self.q("SELECT * FROM impact WHERE carton_id=? ORDER BY id", cid)]
+
+    def log(self, cid, nature, avant="", apres="", motif=""):
+        """Journal des modifications : qui a changé quoi, quand, avec quelle version du moteur."""
+        sid = self.q("SELECT session_id FROM carton WHERE id=?", cid)[0][0]
+        self.run("INSERT INTO journal(session_id,carton_id,cree,nature,avant,apres,motif,moteur) VALUES(?,?,?,?,?,?,?,?)",
+                 sid, cid, datetime.now().isoformat(timespec="seconds"), nature, avant, apres, motif, __version__)
+
+    def _xy(self, cid, x, y):
+        k = self.scale(cid)
+        return f"({x * k:+.2f} ; {y * k:+.2f}) mm"
 
     def add_shot(self, cid, x, y):
         k = self.scale(cid)
-        return self.run("INSERT INTO impact(carton_id,x,y,confiance,manuel) VALUES(?,?,?,1.0,1)", cid, x / k, y / k)
+        new = self.run("INSERT INTO impact(carton_id,x,y,confiance,manuel) VALUES(?,?,?,1.0,1)", cid, x / k, y / k)
+        self.log(cid, "ajout", "", self._xy(cid, x / k, y / k))
+        return new
 
     def move_shot(self, cid, shot_id, x, y):
         k = self.scale(cid)
-        self.run("UPDATE impact SET x=?, y=?, douteux=0, confiance=1.0, manuel=1 WHERE id=?", x / k, y / k, shot_id)
+        old = self.q("SELECT x,y,confiance,manuel,conf_algo FROM impact WHERE id=?", shot_id)[0]
+        algo = old["conf_algo"] if old["manuel"] else old["confiance"]     # la confiance du moteur est conservée
+        self.run("UPDATE impact SET x=?, y=?, douteux=0, confiance=1.0, manuel=1, conf_algo=? WHERE id=?", x / k, y / k, algo, shot_id)
+        self.log(cid, "déplacement", self._xy(cid, old["x"], old["y"]), self._xy(cid, x / k, y / k))
 
     def delete_shot(self, shot_id):
+        old = self.q("SELECT carton_id,x,y FROM impact WHERE id=?", shot_id)
         self.run("DELETE FROM impact WHERE id=?", shot_id)
+        if old:
+            self.log(old[0]["carton_id"], "suppression", self._xy(old[0]["carton_id"], old[0]["x"], old[0]["y"]), "")
 
     def snapshot(self, cid):
-        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux,confiance,manuel FROM impact WHERE carton_id=?", cid)]
+        return [tuple(r) for r in self.q("SELECT id,carton_id,x,y,douteux,confiance,manuel,conf_algo FROM impact WHERE carton_id=?", cid)]
 
     def restore(self, cid, rows):
         with self.db:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
-            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux,confiance,manuel) VALUES(?,?,?,?,?,?,?)", rows)
+            self.db.executemany("INSERT INTO impact(id,carton_id,x,y,douteux,confiance,manuel,conf_algo) VALUES(?,?,?,?,?,?,?,?)", rows)
+        self.log(cid, "annulation", "", "état antérieur restauré")
 
     def set(self, table, rowid, field, value):
         assert table in ("session", "carton") and field.isidentifier()
+        before = self.q("SELECT valide FROM carton WHERE id=?", rowid)[0][0] if table == "carton" and field == "valide" else None
         self.run(f"UPDATE {table} SET {field}=? WHERE id=?", value, rowid)
+        if before is not None and bool(before) != bool(value):
+            self.log(rowid, "validation" if value else "retrait de la validation", "validé" if before else "à vérifier", "validé" if value else "à vérifier")
         if table == "session":
             self.run("UPDATE session SET modifie=datetime('now','localtime') WHERE id=?", rowid)
 
@@ -319,6 +346,7 @@ class Store:
         with self.db:
             self.db.execute("UPDATE carton SET geom=? WHERE id=?", (dump_geom(geom), cid))
             self.db.execute("UPDATE impact SET x=y, y=-x WHERE carton_id=?", (cid,))
+        self.log(cid, "rotation", "", "90° horaire")
 
     def redetect(self, cid):
         c = self.card(cid)
@@ -330,6 +358,7 @@ class Store:
             self.db.execute("DELETE FROM impact WHERE carton_id=?", (cid,))
             self._insert(cid, shots)
             self.db.execute("UPDATE carton SET valide=0 WHERE id=?", (cid,))
+        self.log(cid, "nouvelle détection", "", f"{len(shots)} impacts")
 
     def delete_session(self, sid):
         files = [f for c in self.cards(sid) for f in (c["photo"], c["image"])]
@@ -392,6 +421,8 @@ class Store:
             ses["statistiques"] = None if not st else {
                 k: st[k] for k in ("n", "mx", "my", "derive", "cadran", "conf", "mrad", "r50", "extreme", "sx", "sy", "groupe",
                                    "carton", "issf")}
+            ses["journal"] = [dict(r) for r in self.q("SELECT cree, carton_id, nature, avant, apres, motif, moteur FROM journal "
+                                                       "WHERE session_id=? ORDER BY id", s["id"])]
             ses["rapports"] = [dict(r) for r in self.q("SELECT version, cree, moteur, format, empreinte FROM rapport "
                                                         "WHERE session_id=? ORDER BY version", s["id"])]
             ses["cartons"] = []
@@ -401,7 +432,8 @@ class Store:
                 for r in self.shots(c["id"]):
                     a = scoring.score(r["x"], r["y"], "carton", s["calibre"], s["distance"], s["cote"])
                     b = scoring.score(r["x"], r["y"], "issf", s["calibre"], s["distance"], s["cote"])
-                    card["impacts"].append({"x_mm": round(r["x"], 3), "y_mm": round(r["y"], 3), "confiance": r["confiance"], "manuel": r["manuel"],
+                    card["impacts"].append({"x_mm": round(r["x"], 3), "y_mm": round(r["y"], 3), "origine": "manuel" if r["manuel"] else "automatique",
+                                            "confiance_algorithmique": r["conf_algo"] if r["manuel"] else r["confiance"], "manuel": r["manuel"],
                                             "carton": a[1], "issf": b[1], "distance_centre_mm": round(math.hypot(r["x"], r["y"]), 2)})
                 ses["cartons"].append(card)
             data["seances"].append(ses)
