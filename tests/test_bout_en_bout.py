@@ -207,11 +207,14 @@ def main():
     window.report_all(False)
     assert "Aucun carton" in window.report.toPlainText()
     window.report_all(True)
-    text = window.report.toPlainText()
-    assert "Détail par carton" in text and "Distance au centre" in text and "Ellipse D1" in text and "↑" in text or "→" in text
+    doc = window.report.document()
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QTextDocument
+    assert all(doc.resource(QTextDocument.ImageResource, QUrl(n)) for n in ("banner", "results", "cumul", "histo"))
+    assert doc.size().height() > 1500
     first = window.rlist.item(0)
     first.setCheckState(Qt.Unchecked)
-    assert window.report_only() is not None and "Cartons cumulés" in window.report.toPlainText()
+    assert window.report_only() is not None
     report.export_pdf(store, window.sid, tmp / "partiel.pdf", window.report_only())
     window.report_all(True)
     # changement de langue à chaud : chaque vue se construit, et le choix est mémorisé

@@ -72,8 +72,8 @@ rejoint la séance du jour la plus proche en heure. Dans « Impacts cumulés »,
 
 ## Compte rendu
 
-Un bloc par carton : point moyen, dérive, R50, analyse, puis chaque plomb avec sa valeur, sa direction
-(flèche et heure, 12 h = haut) et sa distance au centre. « Groupement et dérive » cumule les cartons cochés
+Rapport graphique : bandeau, tuiles de résultat, barres par carton, puis une page par carton (photo annotée,
+rose de dérive, schéma cercle/ellipse, une barre par plomb avec sa direction et sa distance au centre). « Groupement et dérive » cumule les cartons cochés
 dans la liste à gauche ; le PDF suit cette sélection. Le groupement donne le plus petit **cercle** contenant
 tous les plombs (Ø et surface) et la plus petite **ellipse** (D1, D2, angle du grand axe depuis l'horizontale,
 surface). Dimensions bord des plombs compris ; surfaces en mm².

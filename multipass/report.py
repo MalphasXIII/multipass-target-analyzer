@@ -1,41 +1,57 @@
 """Compte rendu de séance (HTML affichable et exportable en PDF)."""
 import html
-import math
 from datetime import datetime
 
 from PySide6.QtCore import QMarginsF, QPointF, QSizeF, Qt, QUrl
-from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
+from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen, QTextDocument
 
-from . import doublons, draw, scoring, vision
+from . import doublons, draw, scoring, sheets, vision
 from .i18n import tr
-
-
-ARROWS = "↑↗→↘↓↙←↖"
-
-
-def arrow(x, y):
-    """Flèche de la direction du plomb par rapport au centre (haut de la cible = ↑)."""
-    if math.hypot(x, y) < 0.05:
-        return "•"
-    return ARROWS[round((math.degrees(math.atan2(x, y)) % 360) / 45) % 8]
 
 
 def when(iso, fmt="%d/%m/%Y %H:%M"):
     return datetime.fromisoformat(iso).strftime(fmt)
 
 
-def card_image(store, card, caliber=4.5):
+def card_image(store, card, caliber=4.5, st=None):
+    """Carton redressé avec les impacts numérotés ; avec st : point moyen, cercle et ellipse englobants."""
     k = vision.S / store.scale(card["id"])          # pixels par mm réel
     img = QImage(str(store.root / card["image"])).convertToFormat(QImage.Format_ARGB32)
     if img.width() != vision.N:                      # carton archivé : remis à l'échelle
         img = img.scaled(vision.N, vision.N, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
+
+    def at(x, y):
+        return QPointF(vision.C + x * k, vision.C - y * k)
+
+    if st and st.get("groupe"):
+        g = st["groupe"]
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(22, 163, 74), 5, Qt.DotLine))
+        p.drawEllipse(at(g["cercle"]["cx"], g["cercle"]["cy"]), g["cercle"]["d"] / 2 * k, g["cercle"]["d"] / 2 * k)
+        el = g["ellipse"]
+        if el:
+            p.save()
+            p.translate(at(el["cx"], el["cy"]))
+            p.rotate(-el["angle"])
+            p.setPen(QPen(QColor(147, 51, 234), 5))
+            p.drawEllipse(QPointF(0, 0), el["d1"] / 2 * k, el["d2"] / 2 * k)
+            p.restore()
     for i, r in enumerate(store.shots(card["id"]), 1):
-        pos = QPointF(vision.C + r["x"] * k, vision.C - r["y"] * k)
-        draw.shot_mark(p, pos, caliber / 2 * k, draw.AMBER if r["douteux"] else draw.GREEN, str(i))
+        draw.shot_mark(p, at(r["x"], r["y"]), caliber / 2 * k, draw.AMBER if r["douteux"] else draw.GREEN, str(i))
+    if st:
+        m = at(st["mx"], st["my"])
+        p.setPen(QPen(QColor(220, 38, 38), 7))
+        p.drawLine(m + QPointF(-26, 0), m + QPointF(26, 0))
+        p.drawLine(m + QPointF(0, -26), m + QPointF(0, 26))
     p.end()
     return img
+
+
+def pic(doc, name, image, width):
+    doc.addResource(QTextDocument.ImageResource, QUrl(name), image)
+    return f"<p style='margin:0'><img src='{name}' width='{width}' height='{round(width * image.height() / image.width())}'></p>"
 
 
 def build(store, sid, width=680, only=None):
@@ -45,119 +61,94 @@ def build(store, sid, width=680, only=None):
     cards = store.cards(sid)
     num = {c_["id"]: n for n, c_ in enumerate(cards, 1)}
     chosen = [x for x in series if only is None or x["carton_id"] in only]
-    cshots = [p for x in chosen for p in x["points"]]
+    cshots = [p_ for x in chosen for p_ in x["points"]]
     cst = scoring.stats(cshots, s["calibre"], s["distance"], s["cote"]) if cshots else None
     doc = QTextDocument()
-
-    def res(name, image):
-        doc.addResource(QTextDocument.ImageResource, QUrl(name), image)
-        return name
-
+    fmt = doc.rootFrame().frameFormat()
+    fmt.setBackground(QColor("#f3f4f6"))
+    doc.rootFrame().setFrameFormat(fmt)
     e = html.escape
-    out = [f"<h1>{tr('Compte rendu de tir — {date}', date=when(s['debut'], '%d/%m/%Y'))}</h1>",
-           f"<p>{e(s['titre']) + ' · ' if s['titre'] else ''}{e(s['arme'])} {e(s['plomb'])} · {s['distance']:g} m · {tr('carton de {side:g} mm · calibre {cal:g} mm', side=s['cote'], cal=s['calibre'])}"
-           f"<br>{tr('{n} carton(s), de {a} à {b} (heures des photos)', n=len(cards), a=when(cards[0]['prise'], '%H:%M'), b=when(cards[-1]['prise'], '%H:%M'))}</p>"
-           if cards else f"<p>{tr('Séance vide.')}</p>"]
-    pending = sum(not c["valide"] for c in cards)
+    out = []
+    img = lambda name, image: out.append(pic(doc, name, image, width))
+    gap = "<p style='margin:0; font-size:6pt'>&nbsp;</p>"
+
+    date = when(s["debut"], "%d/%m/%Y")
+    lines = [" · ".join(x for x in (s["titre"], f"{s['arme']} {s['plomb']}".strip(), f"{s['distance']:g} m",
+                                    tr("carton de {side:g} mm · calibre {cal:g} mm", side=s["cote"], cal=s["calibre"])) if x)]
+    if cards:
+        lines.append(tr("{n} carton(s), de {a} à {b} (heures des photos)", n=len(cards), a=when(cards[0]["prise"], "%H:%M"),
+                        b=when(cards[-1]["prise"], "%H:%M")))
+    big = [(tr("Total"), f"{st['carton']['total']} / {10 * st['n']}"), (tr("Moyenne"), f"{st['carton']['moy']:.2f}"),
+           (tr("Plombs"), str(st["n"]))] if st else []
+    img("banner", sheets.banner(tr("Compte rendu de tir — {date}", date=date), lines, big))
+    out.append(gap)
+
+    pending = sum(not c_["valide"] for c_ in cards)
     if pending:
-        out.append(f"<p style='color:#b45309'><b>{tr('Provisoire : {n} carton(s) non validé(s).', n=pending)}</b></p>")
-    twins = doublons.find(store)
-    seen = set()
-    for n, c in enumerate(cards, 1):
-        for hit in twins.get(c["id"], []):
-            pair = frozenset((c["id"], hit["autre"]))
+        out.append(sheets.callout([f"<b>{tr('Provisoire : {n} carton(s) non validé(s).', n=pending)}</b>"], "warn"))
+    twins, seen = doublons.find(store), set()
+    for n, c_ in enumerate(cards, 1):
+        for hit in twins.get(c_["id"], []):
+            pair = frozenset((c_["id"], hit["autre"]))
             if pair not in seen:
                 seen.add(pair)
-                out.append(f"<p style='color:#b91c1c'><b>{e(tr('Carton {n} — {what}.', n=n, what=doublons.describe(store, hit)))}</b></p>")
-    marks = [r for c in cards for r in store.shots(c["id"])]
+                out.append(sheets.callout([f"<b>{e(tr('Carton {n} — {what}.', n=n, what=doublons.describe(store, hit)))}</b>"], "bad"))
+    marks = [r for c_ in cards for r in store.shots(c_["id"])]
     auto = [r["confiance"] for r in marks if r["confiance"] is not None]
     if auto:
-        out.append("<p>" + tr("Détection multipasse : {auto} impact(s) automatique(s), confiance moyenne {mean:.0%}, {check} à "
-                            "vérifier ; {manual} sans note (saisie manuelle).", auto=len(auto), mean=sum(auto) / len(auto),
-                            check=sum(r["douteux"] for r in marks), manual=len(marks) - len(auto)) + "</p>")
-    if any(c["source_date"] != "photo" for c in cards):
-        out.append(f"<p style='color:#b45309'>{tr('Certaines heures viennent de la date du fichier, pas de la prise de vue.')}</p>")
+        out.append(sheets.callout([tr("Détection multipasse : {auto} impact(s) automatique(s), confiance moyenne {mean:.0%}, {check} à "
+                                      "vérifier ; {manual} sans note (saisie manuelle).", auto=len(auto), mean=sum(auto) / len(auto),
+                                      check=sum(r["douteux"] for r in marks), manual=len(marks) - len(auto))], "info"))
+    if any(c_["source_date"] != "photo" for c_ in cards):
+        out.append(sheets.callout([tr("Certaines heures viennent de la date du fichier, pas de la prise de vue.")], "warn"))
     if not st:
-        doc.setHtml("".join(out) + f"<p>{tr('Aucun impact compté.')}</p>")
-        return doc
-    table = "<table border='1' cellspacing='0' cellpadding='4' width='100%'>"
+        out.append(sheets.callout([tr("Aucun impact compté.")], "info") if cards else sheets.callout([tr("Séance vide.")], "info"))
+        return doc_html(doc, out)
 
-    def row(cells, tag="td"):
-        return "<tr>" + "".join(f"<{tag} align='center'>{c}</{tag}>" for c in cells) + "</tr>"
-
-    c, i = st["carton"], st["issf"]
-    out += [f"<h2>{tr('Résultat')}</h2>", table,
-            row(["", tr("Total"), tr("Décimal"), tr("Moyenne"), "10", tr("Mouches")], "th"),
-            row([tr("Carton"), f"{c['total']} / {10 * st['n']}", f"{c['dec']:.1f}", f"{c['moy']:.2f}", c["dix"], "–"]),
-            row([tr("Équivalent ISSF 10 m"), f"{i['total']} / {10 * st['n']}", f"{i['dec']:.1f}", f"{i['moy']:.2f}", i["dix"], i["mouches"]]),
-            "</table>",
-            f"<h2>{tr('Séries (une par carton)')}</h2>", table,
-            row([tr("N°"), tr("Heure"), tr("Plombs : valeurs ISSF décimales"), tr("Carton"), "ISSF", tr("ISSF déc."), tr("Cumul")], "th")]
-    total = 0
-    for n, se in enumerate(series, 1):
-        total += se["issf"]["total"]
-        values = " ".join(f"{scoring.score(x, y, 'issf', s['calibre'], s['distance'], s['cote'])[1]:.1f}" for x, y in se["points"])
-        out.append(row([n, when(se["prise"], "%H:%M"), values, se["carton"]["total"], se["issf"]["total"],
-                        f"{se['issf']['dec']:.1f}", total]))
-    def drift_rows(t):
-        return [table, row([tr("Point moyen X"), tr("Point moyen Y"), tr("Dérive"), tr("Rayon moyen"), "R50", tr("Écart extrême"),
-                            "σ X / σ Y"], "th"),
-                row([f"{t['mx']:+.1f} mm", f"{t['my']:+.1f} mm", tr("{drift:.1f} mm à {clock}", drift=t["derive"], clock=t["cadran"]),
-                     f"{t['mrad']:.1f} mm", f"{t['r50']:.1f} mm", f"{t['extreme']:.1f} mm", f"{t['sx']:.1f} / {t['sy']:.1f}"]),
-                "</table>"]
-
-    def group_rows(t):
-        g = t["groupe"]
-        if not g:
-            return []
-        el = g["ellipse"]
-        dash = "–"
-        return [table, row([tr("Cercle englobant Ø"), tr("Surface du cercle"), tr("Ellipse D1 × D2"), tr("Angle de l'ellipse"),
-                            tr("Surface de l'ellipse")], "th"),
-                row([f"{g['cercle']['d']:.1f} mm", f"{g['cercle']['aire']:.0f} mm²",
-                     f"{el['d1']:.1f} × {el['d2']:.1f} mm" if el else dash, f"{el['angle']:.0f}°" if el else dash,
-                     f"{el['aire']:.0f} mm²" if el else dash]), "</table>"]
-
-    out += ["</table>", f"<h2 style='page-break-before:always'>{tr('Groupement et dérive')}</h2>"]
+    c_, i_ = st["carton"], st["issf"]
+    n_ = st["n"]
+    img("results", sheets.results(tr("Résultat"), [
+        (tr("Carton"), c_["moy"], [(tr("Total"), c_["total"], f"/ {10 * n_}"), (tr("Décimal"), f"{c_['dec']:.1f}", f"/ {10.9 * n_:.0f}"),
+                                   (tr("Moyenne"), f"{c_['moy']:.2f}", "/ 10.9"), (tr("Dix"), c_["dix"], f"{c_['dix'] / n_:.0%}")]),
+        (tr("Équivalent ISSF 10 m"), i_["moy"], [(tr("Total"), i_["total"], f"/ {10 * n_}"), (tr("Décimal"), f"{i_['dec']:.1f}", f"/ {10.9 * n_:.0f}"),
+                                                 (tr("Moyenne"), f"{i_['moy']:.2f}", "/ 10.9"), (tr("Mouches"), i_["mouches"], f"{i_['mouches'] / n_:.0%}")])]))
+    out.append(gap)
+    if len(series) > 1:
+        labels = [f"{num[x['carton_id']]}\n{when(x['prise'], '%H:%M')}" for x in series]
+        img("series", sheets.series(tr("Séries (une par carton)"), labels, [x["carton"]["moy"] for x in series],
+                                    [x["derive"] for x in series], tr("Moyenne par plomb, carton après carton"),
+                                    tr("Dérive (mm), carton après carton")))
+        out.append(gap)
     if not cst:
-        out.append(f"<p>{tr('Aucun carton sélectionné.')}</p>")
+        img("cumulh", sheets.section(tr("Groupement et dérive")))
+        out.append(sheets.callout([tr("Aucun carton sélectionné.")], "info"))
     else:
+        title = tr("Groupement et dérive")
         if len(chosen) < len(series):
-            out.append("<p>" + tr("Cartons cumulés : {list}", list=", ".join(str(num[x["carton_id"]]) for x in chosen)) + "</p>")
-        out += [f"<p><img src='{res('plot', draw.plot(cshots, cst, caliber=s['calibre'], side=s['cote'], extent=True))}' "
-                f"width='460' height='460'><br><i>{tr('Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50). Cercle vert : plus petit cercle contenant tous les plombs. Ellipse violette : plus petite ellipse les contenant tous (angle depuis l’horizontale, vers le haut). Les dimensions incluent le diamètre du plomb.')}</i></p>"]
-        out += drift_rows(cst) + ["<br>"] + group_rows(cst)
-    out += [f"<h2 style='page-break-before:always'>{tr('Détail par carton')}</h2>"]
+            title += " — " + tr("Cartons cumulés : {list}", list=", ".join(str(num[x["carton_id"]]) for x in chosen))
+        plot = draw.plot(cshots, cst, size=840, caliber=s["calibre"], side=s["cote"], extent=True)
+        img("cumul", sheets.cumul_page(title, plot, cst))
+        out.append(f"<p style='color:#6b7280; font-size:8pt'><i>{e(tr('Croix rouge : point moyen. Cercle bleu : la moitié des plombs (R50). Cercle vert : plus petit cercle contenant tous les plombs. Ellipse violette : plus petite ellipse les contenant tous (angle depuis l’horizontale, vers le haut). Les dimensions incluent le diamètre du plomb.'))}</i></p>")
+    out.append(gap)
+    img("detailh", sheets.section(tr("Détail par carton")))
     for se in series:
         n = num[se["carton_id"]]
-        out += [f"<h3>{tr('Carton')} {n} — {when(se['prise'], '%H:%M')}</h3>"] + drift_rows(se) + ["<br>"] + group_rows(se)
-        out += ["<ul>"] + [f"<li>{e(a)}</li>" for a in scoring.advice(se, [se])] + ["</ul>", table,
-                row(["#", tr("Carton"), "ISSF", tr("Direction"), tr("Distance au centre")], "th")]
-        for k_, (x, y) in enumerate(se["points"], 1):
-            out.append(row([k_, f"{scoring.score(x, y, 'carton', s['calibre'], s['distance'], s['cote'])[1]:.1f}",
-                            f"{scoring.score(x, y, 'issf', s['calibre'], s['distance'], s['cote'])[1]:.1f}",
-                            f"{arrow(x, y)} {scoring.clock(x, y)}", f"{math.hypot(x, y):.1f} mm"]))
-        out.append("</table>")
-    out += [f"<h2>{tr('Analyse')}</h2><ul>"] + [f"<li>{e(a)}</li>" for a in scoring.advice(st, series)] + ["</ul>"]
-    out += [f"<h2>{tr('Répartition des valeurs (carton)')}</h2>", table,
-            row(["0"] + [str(v) for v in range(1, 11)], "th"), row(c["histo"]), "</table>"]
-    if len(series) > 1:
-        labels = [str(n) for n in range(1, len(series) + 1)]
-        a = draw.line_chart(tr("Moyenne par plomb, carton après carton"), labels, [x["carton"]["moy"] for x in series])
-        b = draw.line_chart(tr("Dérive (mm), carton après carton"), labels, [x["derive"] for x in series])
-        out.append(f"<p><img src='{res('a', a)}' width='{width}' height='{width * 240 // 900}'><br>"
-                   f"<img src='{res('b', b)}' width='{width}' height='{width * 240 // 900}'></p>")
+        card = store.card(se["carton_id"])
+        photo = card_image(store, card, s["calibre"], se)
+        img(f"card{card['id']}", sheets.card_page(photo, se, s, n, when(se["prise"], "%H:%M"), None))
+        out.append(sheets.callout([f"• {e(a)}" for a in scoring.advice(se, [se])], "info"))
+    img("histo", sheets.histogram(tr("Répartition des valeurs (carton)"), c_["histo"]))
+    out.append(gap)
+    out.append(f"<p style='margin:0; font-size:15pt; font-weight:bold; color:#14213d'>{tr('Analyse')}</p>")
+    out.append(sheets.callout([f"• {e(a)}" for a in scoring.advice(st, series)], "info"))
     if s["notes"]:
-        out.append(f"<h2>{tr('Notes')}</h2><p>{e(s['notes'])}</p>")
-    out.append(f"<h2>{tr('Cartons')}</h2><table cellpadding='4'>")
-    thumbs = [(c_, card_image(store, c_, s["calibre"]).scaled(600, 600, Qt.KeepAspectRatio, Qt.SmoothTransformation)) for c_ in cards]
-    for k in range(0, len(thumbs), 2):
-        out.append("<tr>" + "".join(
-            f"<td><img src='{res('c%d' % c_['id'], im)}' width='320' height='320'><br>"
-            f"{tr('Carton')} {k + j + 1} — {when(c_['prise'], '%H:%M')}{tr(' (essai)') if c_['essai'] else ''}</td>"
-            for j, (c_, im) in enumerate(thumbs[k:k + 2])) + "</tr>")
-    out.append("</table>")
-    doc.setHtml("".join(out))
+        out.append(f"<p style='margin:0; font-size:15pt; font-weight:bold; color:#14213d'>{tr('Notes')}</p>")
+        out.append(sheets.callout([e(s["notes"])], "info"))
+    return doc_html(doc, out)
+
+
+def doc_html(doc, out):
+    doc.setHtml("<body style='background-color:#f3f4f6; color:#1f2937'>" + "".join(out) + "</body>")
     return doc
 
 

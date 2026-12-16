@@ -415,6 +415,7 @@ class Window(QMainWindow):
         box.setFixedWidth(190)
         body.addWidget(box)
         self.report = QTextBrowser()
+        self.report.setStyleSheet("QTextBrowser { background: #f3f4f6; color: #1f2937; border: none; }")
         body.addWidget(self.report, 1)
         v.addLayout(body, 1)
         self.report_off, self.report_sid = set(), None
@@ -784,7 +785,7 @@ class Window(QMainWindow):
             return
         bar = self.report.verticalScrollBar()
         keep = bar.value()
-        self.report.setDocument(report.build(self.store, self.sid, only=self.report_only()))
+        self.report.setDocument(report.build(self.store, self.sid, width=max(680, min(1200, self.report.viewport().width() - 24)), only=self.report_only()))
         self._doc = self.report.document()
         self.report.verticalScrollBar().setValue(keep)
 
